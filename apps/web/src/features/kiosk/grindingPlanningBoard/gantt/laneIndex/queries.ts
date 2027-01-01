@@ -8,7 +8,7 @@ import { mergeSeibanStarts, planningBoardSeibanStarts } from '../usePlanningBoar
 
 import { column } from './columns';
 import { rankOf } from './lane';
-import { countBefore, counts, locate, select } from './tree';
+import { countBefore, counts, entries, locate, select } from './tree';
 
 import type { Options } from './index';
 import type { Entry } from './tree';
@@ -110,23 +110,21 @@ export function queries(board: Board & { options: Options; groups: SeibanGroups 
     return NaN;
   }
   // The saved queue uses starts before missing-hours marks move. The popover sorts after the move.
-  function savedQueue(key: string) {
+  function savedOrder<T>(key: string, shown: (row: Entry, position: number) => T, hidden: (row: Entry, index: number) => T): T[] {
     const raw = lanes.get(key)?.raw;
-    const bars: GanttBar[] = [];
-    if (raw && options.arrivalFilterEnabled) {
-      if (raw.visible) get(key).fill();
-      for (let i = 0; i < raw.visible; i++) {
-        const bar = get(key).marked.at(i);
-        bars[original(bar)] = show(bar);
-      }
-      if (raw.size !== raw.visible) for (let i = 0; i < raw.size; i++) {
-        if (!bars[i]) bars[i] = pending(select(raw, i, stats).tree.first, i);
-      }
-    }
-    return bars;
+    if (!raw || !options.arrivalFilterEnabled) return [];
+    const visible = raw.visible ? get(key).savedRows().map(({ row, position }) => shown(row, position)) : [];
+    if (raw.visible === raw.size) return visible;
+    let next = 0;
+    return entries(raw, stats).map((row, i) => row.visible ? visible[next++]! : hidden(row, i));
   }
+  function savedQueue(key: string): GanttBar[] {
+    if (options.arrivalFilterEnabled && lanes.get(key)?.raw?.visible) get(key).fill();
+    return savedOrder(key, (_, position) => show(get(key).marked.find(position).bar), pending);
+  }
+  const savedIds = (key: string) => savedOrder(key, row => row.item.itemId, row => row.item.itemId);
   const result = {
-    resources, savedQueue,
+    resources, savedQueue, savedIds,
     // Indexes ascend, so the rows do too and each other lane is walked once for all of them.
     globalPositions(resource: string, indexes: number[]) {
       const lane = lanes.get(resource)!;

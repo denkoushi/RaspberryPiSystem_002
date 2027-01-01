@@ -62,7 +62,7 @@ function order(spans: Span[]) {
 }
 
 // Only equal boundary times can interleave. Keep row order inside a tie.
-function chronological(row: Span[]) {
+function chronological(row: Span[]): Span[] {
   const starts = new Set(row.map(first));
   const pieces = row.flatMap(s => {
     const time = last(s).start!;
@@ -70,7 +70,7 @@ function chronological(row: Span[]) {
     const cut = lower(s.lo, s.hi, i => barAt(s, i).bar.start! < time);
     return [{ ...s, hi: cut }, { ...s, lo: cut }];
   });
-  return order(pieces.sort((a, b) => compareForwardStarts(first(a), first(b))));
+  return pieces.sort((a, b) => compareForwardStarts(first(a), first(b)));
 }
 
 export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => Stats & { bars: number }) {
@@ -85,8 +85,13 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
     return x === y ? a.run.rank - b.run.rank : (x ?? -1) - (y ?? -1);
   });
   const plain = stored.map(b => span(b, b.meta.all));
+  let saved: Span[] | undefined;
+  const savedSpans = () => saved ??= alternate ? plain : chronological(plain);
   let original: ReturnType<typeof order> | undefined;
-  const originalIndex = (position: number) => alternate ? position : (original ??= chronological(plain)).find(position).index;
+  const originalIndex = (position: number) => alternate ? position : (original ??= order(savedSpans())).find(position).index;
+  // Visible rows in saved order. Ordering draws only the bars at span ends.
+  const savedRows = () => savedSpans().flatMap(({ block, slots, lo, hi }) =>
+    slots.slice(lo, hi).map(i => ({ row: block.meta.rows[i]!, position: block.run.offset + i })));
   const tags: Span[] = [];
   const before = new Map<Block, Map<number, Span[]>>();
   const tail: Span[] = [];
@@ -171,7 +176,7 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
   row.push(...tail);
   const marked = order(row);
   let queue: ReturnType<typeof order> | undefined;
-  const scheduled = () => queue ??= chronological(row);
+  const scheduled = () => queue ??= order(chronological(row));
   const late = new Map<Block, number>();
   const count = (b: Block) => {
     if (!late.has(b)) late.set(b, b.late());
@@ -230,5 +235,5 @@ export function column(lane: Lane, read: ReturnType<typeof reader>, cost: () => 
   }
   const lastEnd = () => row.length ? row.reduce((max, s) => Math.max(max, last(s).end!), -Infinity) : undefined;
   const fill = () => chunks.forEach(b => b.fill());
-  return { fill, lastEnd, alternate, originalIndex, marked, scheduled, lateCount, nextLate, window, starts };
+  return { fill, lastEnd, alternate, originalIndex, savedRows, marked, scheduled, lateCount, nextLate, window, starts };
 }

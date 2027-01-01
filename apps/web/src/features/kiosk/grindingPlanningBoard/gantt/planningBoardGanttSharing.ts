@@ -50,6 +50,7 @@ export const indexedLayouts = new WeakMap<GanttLayout, {
   window: (key: string) => Pick<GanttRow, 'bars' | 'connectors'>;
   queueKeys?: string[];
   saved: (key: string) => GanttBar[];
+  savedIds: (key: string) => string[];
   project: (groups: GanttLayout['groups'], pane?: boolean, shared?: boolean) => GanttLayout;
 }>();
 

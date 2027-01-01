@@ -34,6 +34,7 @@ import { usePlanningBoardDragPreview } from '../usePlanningBoardSharedDrag';
 import { foldedDragLane, foldedLane, foldedSelections, mountedFoldedRows, useMachineRows, useRowSelections, useSharedFoldedRows } from '../useSharedFoldedRows';
 
 import { workClock } from './clock';
+import { counts, entries } from './tree';
 
 import { buildLaneIndex } from './index';
 
@@ -1088,6 +1089,32 @@ it('matches the marked layout, global slots and sharing decisions after edits an
     check({ ...options, arrivalFilterEnabled: false, items: options.items.filter(item => item.entered && !item.isCompleted &&
       pair.includes(item.effectiveResourceCd ?? item.originalResourceCd ?? '')), testBars: options.testBars?.filter(test => pair.includes(test.resourceCd)) });
   }), { seed: 264, numRuns: 8 });
+});
+
+it('compares the saved queue by ids in its own order without building its bars', () => {
+  const seen = { moved: 0, alternate: 0, hidden: 0 };
+  for (let seed = 1; seed <= 20; seed++) {
+    let options: Options = { ...seeded(seed * 7919, 'cutting', 2), arrivalFilterEnabled: true };
+    let state = planningBoardIndexedLayout(options, group([...options.items]));
+    for (const action of [1, 2, 3, 5, 23, 10]) {
+      options = { ...modify(options, action, seed * 31 + action), arrivalFilterEnabled: true };
+      const next = planningBoardIndexedLayout(options, group([...options.items], state.groups), state);
+      const queues = [state.index, next.index].map(index => vi.spyOn(index, 'savedQueue'));
+      const same = sameSchedule(state.layout, next.layout);
+      for (const queue of queues) { expect(queue).not.toHaveBeenCalled(); queue.mockRestore(); }
+      expect(same).toBe(signature(state.layout) === signature(next.layout));
+      for (const key of next.index.resources()) {
+        const lane = next.index.lane(key), rows = entries(lane?.raw, counts());
+        const ids = next.index.savedQueue(key).map(bar => bar.item.itemId);
+        expect(next.index.savedIds(key)).toEqual(ids);
+        if (!lane?.checked.length && ids.join() !== rows.map(({ item }) => item.itemId).join()) seen.moved++;
+        if (lane?.turns.reordered) seen.alternate++;
+        if (rows.some(({ visible }) => visible) && rows.some(({ visible }) => !visible)) seen.hidden++;
+      }
+      state = next;
+    }
+  }
+  expect(Math.min(...Object.values(seen))).toBeGreaterThan(0);
 });
 
 it('shares unchanged lanes, chip counts and bars without another full read', () => {
