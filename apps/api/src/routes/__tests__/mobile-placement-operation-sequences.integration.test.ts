@@ -87,7 +87,7 @@ type Record_ = {
 type State = { id: string; order: string; branchNo: number; shelf: string; stamp: number; version: number };
 type Event = { cid: string; order: string; branchNo: number; shelf: string; placedAt: number };
 /** 最初に受け付けたときの扱い。 */
-type First = Event & { stale: boolean; newerRemoved: boolean };
+type First = Event & { stale: boolean; newerRemoved: boolean; blocker?: string };
 type Row = { id: string; order: string; branchNo: number; shelf: string; version: number; updatedAt: string };
 type Branch = { branchNo: number; shelf: string };
 type Terminal = {
@@ -184,10 +184,13 @@ class Terminals {
     if (first) {
       // 送り直し: 何も変えない。今の配置を返すなら、その棚は今の棚。
       const current = this.states.find((s) => s.id === answered.id);
-      if (answered.id && (!current || current.shelf !== answered.shelfCodeRaw)) {
+      // 今の同じ分配か、最初に古いとした相手の分配が残っていれば、それを返す。
+      const blocker = this.states.find((s) => s.id === first.blocker);
+      const due = state ?? blocker;
+      if ((due && answered.id !== due.id) || (answered.id && (!current || current.shelf !== answered.shelfCodeRaw))) {
         throw new Error(`決まりI[送り直しは今の配置を返す]: ${told} 返事 ${JSON.stringify(answered)}`);
       }
-      if (state && (action === 'stale') !== first.stale) {
+      if (due && (action === 'stale') !== first.stale) {
         // 既知の不具合2: 消された新しい配置の履歴があると、最初は置けた送信の送り直しが「新しい記録があります」になる。
         if (!first.stale && first.newerRemoved && action === 'stale') count(stats.known, '2 送り直しが古い扱いになる');
         else throw new Error(`決まりI[送り直しは最初と同じ扱いを返す]: ${told} 最初は${first.stale ? '古い' : '反映'}`);
@@ -209,7 +212,9 @@ class Terminals {
     if (action !== expectedAction) {
       throw new Error(`決まりN[後に読んだ伝票の棚が残る]: ${told} (期待 ${expectedAction})`);
     }
-    this.events.set(cid, { cid, order, branchNo, shelf, placedAt, stale, newerRemoved });
+    // 消された新しい配置があると、サーバーは相手の分配を返さないことがあるので覚えない。
+    const blocker = stale && !newerRemoved ? [...conflicts].sort((a, b) => b.stamp - a.stamp)[0]?.id : undefined;
+    this.events.set(cid, { cid, order, branchNo, shelf, placedAt, stale, newerRemoved, blocker });
     stats.saves++;
     if (stale) {
       const current = state ?? this.states.find((s) => s.id === answered.id);
