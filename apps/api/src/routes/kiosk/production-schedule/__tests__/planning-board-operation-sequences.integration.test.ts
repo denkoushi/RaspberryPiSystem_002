@@ -7,7 +7,8 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 
 import { boardHeaders, grindingPlanningBoardLaneKey, planningBoardRankBand, PRODUCTION_SCHEDULE_GRINDING_RESOURCE_CDS } from '@raspi-system/shared-types';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
+import type { AsyncCommand } from 'fast-check';
 import Fastify from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -394,7 +395,7 @@ async function toggle(t: Terminal, a: number, arrival: boolean) {
   return `${short(item)} 完了=${complete} ${ok ? 'ok' : '断り'}`;
 }
 
-class Command implements fc.AsyncCommand<object, Terminal> {
+class Command implements AsyncCommand<object, Terminal> {
   private detail = '';
   constructor(readonly kind: Kind, readonly n: readonly number[] = []) {}
   check() { return true; }
