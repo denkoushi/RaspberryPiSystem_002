@@ -329,18 +329,21 @@ function matcher(routes) {
   };
 }
 
-// ログインで追い返された道を除いた画面の行
+// ログインで追い返された道を除いた画面の行(遅い設定では、追い返すまでに何秒も掛かる)
 function visits(rows) {
   const pages = new Map();
   for (const row of rows.filter((r) => r.path)) {
     const key = JSON.stringify([row.name, row.page]);
-    pages.set(key, [...(pages.get(key) ?? []), row]);
+    if (!pages.has(key)) pages.set(key, []);
+    pages.get(key).push(row);
   }
   return [...pages.values()].flatMap((list) => list.filter((row, i) => {
     const next = list[i + 1];
-    return !(next?.path === '/login' && Date.parse(next.t) - Date.parse(row.t) < 5000);
+    return !(next?.path === '/login' && Date.parse(next.t) - Date.parse(row.t) < 30_000);
   }));
 }
+
+const day = (iso) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10); // JST の日
 
 export function buildCoverage(routes, runs) {
   const match = matcher(routes);
@@ -356,14 +359,14 @@ export function buildCoverage(routes, runs) {
       }
       const target = route.aliasOf ?? route.path;
       const hit = hits.get(target) ?? { last: '', scripts: new Set(), via: new Set() };
-      if (run.at > hit.last) hit.last = run.at;
+      if (row.t > hit.last) hit.last = row.t;
       hit.scripts.add(run.script);
       if (route.aliasOf) hit.via.add(route.path);
       hits.set(target, hit);
     }
     for (const row of run.rows.filter((r) => r.api)) {
       const api = apis.get(row.api) ?? { last: '', scripts: new Set() };
-      if (run.at > api.last) api.last = run.at;
+      if (row.t > api.last) api.last = row.t;
       api.scripts.add(run.script);
       apis.set(row.api, api);
     }
@@ -371,7 +374,7 @@ export function buildCoverage(routes, runs) {
   const screens = routes.filter((r) => r.kind === 'screen');
   const opened = screens.filter((r) => hits.has(r.path)).map((r) => {
     const hit = hits.get(r.path);
-    return { path: r.path, last: hit.last, scripts: [...hit.scripts].sort(), via: [...hit.via].sort() };
+    return { path: r.path, last: day(hit.last), scripts: [...hit.scripts].sort(), via: [...hit.via].sort() };
   });
   const skipped = routes.filter((r) => r.kind !== 'screen');
   const count = (kind) => skipped.filter((r) => r.kind === kind).length;
@@ -384,27 +387,27 @@ export function buildCoverage(routes, runs) {
     opened,
     skipped: skipped.map(({ path: p, kind, aliasOf }) => ({ path: p, kind, ...(aliasOf ? { aliasOf } : {}) })),
     unknown: [...unknown].sort(),
-    apis: [...apis].sort(([a], [b]) => a.localeCompare(b)).map(([api, v]) => ({ api, scripts: [...v.scripts].sort(), last: v.last })),
+    apis: [...apis].sort(([a], [b]) => a.localeCompare(b)).map(([api, v]) => ({ api, scripts: [...v.scripts].sort(), last: day(v.last) })),
   };
 }
 
 // ---- 記録を読む ----
-const RUN = /^run-(.+)-(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)\d\d$/;
+const RUN = /^run-(.+)-\d{8}-\d{6}$/;
 
 function toRun(dirName, site, lines) {
-  const m = RUN.exec(dirName);
-  const run = { script: m[1], at: `${m[2]}-${m[3]}-${m[4]} ${m[5]}:${m[6]}`, site, rows: [] };
+  const run = { script: RUN.exec(dirName)[1], site, rows: [] };
   let broken = 0;
   for (const line of lines.filter((l) => l.trim())) {
     try {
       const row = JSON.parse(line);
-      if (typeof row.t !== 'string' || typeof (row.path ?? row.api) !== 'string') throw new Error('形が違う');
+      if (Number.isNaN(Date.parse(row.t)) || typeof (row.path ?? row.api) !== 'string') throw new Error('形が違う');
       run.rows.push(row);
     } catch {
       broken++;
     }
   }
-  return { id: dirName, run, broken };
+  // 写しの重なりを見分ける印。別の番号で同じ秒に始めた同じ台本は、最初の行が違う
+  return { id: JSON.stringify([dirName, run.rows[0]]), run, broken };
 }
 
 function readDir(dir, found) {
@@ -451,7 +454,7 @@ function render(report, notes) {
     ...notes,
     '', '## 開いていない画面', ...list(report.unopened),
     '', '## 開いた画面',
-    ...list(report.opened.map((o) => `${o.path}  ${o.last.slice(0, 10)}  ${o.scripts.join(', ')}${o.via.length ? `  (別の道: ${o.via.join(', ')})` : ''}`)),
+    ...list(report.opened.map((o) => `${o.path}  ${o.last}  ${o.scripts.join(', ')}${o.via.length ? `  (別の道: ${o.via.join(', ')})` : ''}`)),
     '', '## 数に入れていない道',
     ...Object.entries(kinds).flatMap(([kind, label]) => [
       `### ${label}`,
@@ -459,7 +462,7 @@ function render(report, notes) {
     ]),
     '', '## 一覧に無い道', ...list(report.unknown),
     '', '## 成功した保存などの API(画面から送った物だけ。API の全体のうちどれだけかは出せない)',
-    ...list(report.apis.map((a) => `${a.api}  ${a.last.slice(0, 10)}  ${a.scripts.join(', ')}`)),
+    ...list(report.apis.map((a) => `${a.api}  ${a.last}  ${a.scripts.join(', ')}`)),
   ].join('\n');
 }
 
@@ -490,7 +493,7 @@ function main(args) {
     else notes.push(`フォルダがありません: ${dir}`);
   }
   let broken = stdin ? readStream(fs.readFileSync(0, 'utf8'), found) : 0;
-  const runs = new Map(); // 同じ名前の run は、行が多い方を1回だけ数える
+  const runs = new Map(); // 同じ回の写しは、行が多い方を1回だけ数える
   for (const item of found) {
     const prev = runs.get(item.id);
     if (!prev || item.run.rows.length > prev.run.rows.length) runs.set(item.id, item);

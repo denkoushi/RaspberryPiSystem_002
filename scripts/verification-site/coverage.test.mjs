@@ -105,7 +105,7 @@ test('本物の App.tsx を読める', () => {
 test('maskPath は ID と query を残さない', () => {
   assert.equal(maskPath('/'), '/');
   assert.equal(maskPath('/kiosk/zero2w-status/?clientKey=x#y'), '/kiosk/zero2w-status');
-  for (const id of ['0f8b6c1e-1111-4a2b-9c3d-123456789012', 'cjld2cjxh0000qzrmn831i7rn', '42', 'ABC', '%E3%81%82', 'あ']) {
+  for (const id of ['0f8b6c1e-1111-4a2b-9c3d-123456789012', 'cjld2cjxh0000qzrmn831i7rn', '42', 'ABC', '%E3%81%82', 'あ', 'client-key-kenshoba-mac']) {
     assert.equal(maskPath(`/a/${id}/edit`), '/a/:id/edit', id);
   }
 });
@@ -115,16 +115,16 @@ const row = (sec, p, page = 1) => ({ t: at(sec), name: 'k', page, path: p });
 
 test('固定優先、ログインの追い返し、alias、一覧に無い道', () => {
   const routes = readRoutes(fixture());
-  const report = buildCoverage(routes, [{ script: 'a-b', at: '2027-01-01 09:00', site: 1, rows: [
-    row(0, '/items/new'), row(1, '/spread'), row(2, '/login'), row(3, '/kiosk/const'), row(20, '/login'),
-    row(21, '/preview/tools'), row(22, '/preview'), row(23, '/edit'), row(24, '/sub/s/:id'),
-    { t: at(25), name: 'k', api: 'POST /api/x', status: 201 },
+  const report = buildCoverage(routes, [{ script: 'a-b', site: 1, rows: [
+    row(0, '/items/new'), row(1, '/spread'), row(2, '/login'), row(3, '/kiosk/const'), row(40, '/login'),
+    row(41, '/preview/tools'), row(42, '/preview'), row(43, '/edit'), row(44, '/sub/s/:id'),
+    { t: '2027-01-01T15:00:00.000Z', name: 'k', api: 'POST /api/x', status: 201 },
   ] }]);
   const opened = report.opened.map((o) => o.path);
   assert.deepEqual(opened.sort(), ['/admin/nest/tools', '/edit/:id?', '/items/new', '/kiosk/const', '/login', '/sub/s/:sid']);
   assert.deepEqual(report.opened.find((o) => o.path === '/admin/nest/tools').via, ['/preview/tools']);
   assert.deepEqual(report.unknown, ['/preview']);
-  assert.deepEqual(report.apis, [{ api: 'POST /api/x', scripts: ['a-b'], last: '2027-01-01 09:00' }]);
+  assert.deepEqual(report.apis, [{ api: 'POST /api/x', scripts: ['a-b'], last: '2027-01-02' }]);
 });
 
 test('壊れた行、--stdin とフォルダの重なり、記録0件', () => {
@@ -138,6 +138,8 @@ test('壊れた行、--stdin とフォルダの重なり、記録0件', () => {
   assert.equal(report.summary.runs, 1);
   assert.equal(report.broken, 1);
   assert.deepEqual(report.opened.map((o) => [o.path, o.scripts]), [['/login', ['a-b']]]);
+  const other = JSON.stringify({ ...row(1, '/items/new'), name: 'z' }); // 別の番号で同じ秒に始めた回
+  assert.equal(run(['--stdin'], `# 2 ${name}\n${line}\n# 3 ${name}\n${other}\n`).summary.opened, 2);
   assert.match(run([tmp()]).notes.join(), /0件/);
 });
 
@@ -170,9 +172,9 @@ test('recordScreens は道と本物の保存だけを書き、例外を出さな
   first.go('http://127.0.0.1/a/98765');
   first.emit('framenavigated', { url: () => 'http://127.0.0.1/child' });
   const second = open();
+  second.mainFrame().href = 'http://127.0.0.1/b'; // 知らせが来たときには開き終えている窓
   context.emit('page', second);
-  second.go('http://127.0.0.1/b');
-  for (const r of [response('POST', 201), response('POST', 200, null), response('GET', 200), response('POST', 500)]) context.emit('response', r);
+  for (const r of [response('POST', 201), response('POST', 200, null), response('GET', 200), response('POST', 302), response('POST', 500)]) context.emit('response', r);
   await new Promise((r) => setImmediate(r));
   const text = fs.readFileSync(file, 'utf8');
   const rows = text.trim().split('\n').map((l) => JSON.parse(l));
