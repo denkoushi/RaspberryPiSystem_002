@@ -262,7 +262,7 @@ class GateTest(unittest.TestCase):
         rows = []
         if kind == "random":
             for index, values in enumerate(variables):
-                found = failure(self.random[0]) if self.random and not index else None
+                found = failure(self.random[index]) if index < len(self.random) else None
                 rows.append({"type": kind, "seed": int(values["SEED"]), "runs": 1, "saves": 0, "commands": {},
                              "failure": found})
         else:
@@ -320,6 +320,21 @@ class GateTest(unittest.TestCase):
         code, text = self.gate()
         self.assertEqual(code, 1, text)
         self.assertIn("本番の版では別の決まりで落ちる", text)
+
+    def test_failures_with_included_kinds_are_compared_separately(self):
+        short = LONG[:1]
+        self.random = [short, LONG, LONG]
+        self.fails[self.base] = {json.dumps(short, ensure_ascii=False): "決まりF[見えていた並びが残る]"}
+        code, text = self.gate()
+        self.assertEqual(code, 1, text)
+        self.assertIn("新しい不合格 1件、前からの不具合 1件", text)
+        self.assertIn("本番の版では通る。手順=" + json.dumps(LONG, ensure_ascii=False), text)
+
+    def test_planning_board_refusals_name_the_same_rule_in_random_and_replay(self):
+        test = Path(__file__).resolve().parents[3] / "apps/api" / cli.AREAS["planning-board"][1]
+        text = test.read_text(encoding="utf-8")
+        self.assertEqual(text.count("...staleFailure("), 2)  # ランダムの行と再生の行
+        self.assertEqual(text.count("決まりH[断られない]: ${"), 1)  # 作る所は staleFailure だけ
 
     def test_cannot_compare_stops_the_release(self):
         self.random = [LONG]

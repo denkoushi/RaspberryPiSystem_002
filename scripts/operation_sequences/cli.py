@@ -226,7 +226,15 @@ def replay(state: Path, repo: Path, sha: str, issues: list[dict], options) -> bo
     return not stopped
 
 
-def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[dict], options) -> None:
+def collect_failure(found: list[dict], failure: dict, _seed: int, _sha: str, _now: str) -> None:
+    """gate 用。台帳のようにまとめず、決まりと手順が同じ物だけを1件にする。"""
+    item = {"rule": failure["rule"], "steps": failure["steps"]}
+    if item not in found:
+        found.append(item)
+
+
+def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[dict], options,
+          record_failure=ledger.record_failure) -> None:
     used = {seed for record in records for seed in record.get("seeds", [])}
     seeds: list[int] = []
     while len(seeds) < WRAPPERS:
@@ -240,7 +248,7 @@ def chunk(state: Path, repo: Path, sha: str, issues: list[dict], records: list[d
     now = datetime.now(JST).isoformat(timespec="seconds")
     failures = [row for row in rows if row["failure"]]
     for row in failures:
-        ledger.record_failure(issues, row["failure"], row["seed"], sha, now)
+        record_failure(issues, row["failure"], row["seed"], sha, now)
     missing = WRAPPERS - len({row["seed"] for row in rows})
     reason = reason or test_error(rows) or (f"結果の行が {missing}/{WRAPPERS}本 出ない" if missing else None)
     commands: dict[str, int] = {}
@@ -279,13 +287,14 @@ def run(state: Path, options) -> None:
     write_atomic(state / "latest.txt", line + "\n")
 
 
-def random_until(own: Path, repo: Path, sha: str, issues: list[dict], history: list[dict], options, deadline) -> None:
+def random_until(own: Path, repo: Path, sha: str, issues: list[dict], history: list[dict], options, deadline,
+                 record_failure=ledger.record_failure) -> None:
     """deadline までランダムに流す。流し直しで時間を使い切っていても、1 かたまりは流す。"""
     options = copy.copy(options)
     limit = options.time_limit
     while True:
         options.time_limit = int(max(20, min(limit, deadline - time.monotonic() - 40)))
-        chunk(own, repo, sha, issues, history + read_records(own), options)
+        chunk(own, repo, sha, issues, history + read_records(own), options, record_failure)
         # 結果が出ない回を繰り返しても意味が無いので止める。
         if read_records(own)[-1]["reason"] or deadline - time.monotonic() < 60:
             break
@@ -341,7 +350,8 @@ def gate_area(gate_state: Path, own: Path, long_term: Path, repo: Path, sha: str
         suspects = [{"rule": record["rules"].get(issue["id"]) or issue["rule"], "steps": issue["steps"],
                      "name": issue["id"]} for issue in known if issue["id"] in record["failed"]]
     found: list[dict] = []  # 長期の台帳と混ぜず、今回落ちた手順をそのまま持つ
-    random_until(own, repo, sha, found, read_records(long_term), options, deadline)
+    random_until(own, repo, sha, found, read_records(long_term), options, deadline,
+                 collect_failure)
     suspects += [{"rule": issue["rule"], "steps": issue["steps"], "name": "今回"} for issue in found]
     records = read_records(own)
     broken = [record["broken"] for record in records if record.get("broken")]
