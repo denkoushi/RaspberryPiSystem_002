@@ -66,7 +66,7 @@ let web: Record<string, any>;
 
 /** 版の古さ(STALE)の断りを判定の結果ごとに数える。最初の1件で止めず、最後に既知でない物があれば不合格にする。 */
 const stale = new Map<string, Judgement & { count: number; example: string; steps: Step[] }>();
-const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} as Record<string, number> };
+const stats = { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, refusedUndos: 0, reapplied: 0, commands: {} as Record<string, number> };
 /** 完了の戻しの既知(reverted-completion.ts)で通した通りの数、そのうち工程の数も違った数、最初の例の操作列。 */
 const reverted = { count: 0, progress: 0, example: '' };
 const realNow = Date.now.bind(Date);
@@ -82,7 +82,7 @@ const getBoard = () => web.getBoard(query) as Promise<any>;
 const itemResource = (item: any) => item.effectiveResourceCd ?? item.originalResourceCd;
 const lanes = (board: any) => Object.fromEntries(resources.map(cd => [cd, web.laneBars(cd, board.items, board.testBars ?? [], board.registeredFseibans ?? [], board)
   .map((bar: any) => bar.itemId) as string[]]));
-const FIELDS = ['itemRevision', 'version', 'effectiveResourceCd', 'isCompleted', 'manualArrivalDate', 'arrived', 'orderPinned'] as const;
+const FIELDS = ['itemRevision', 'version', 'effectiveResourceCd', 'isCompleted', 'effectiveDueDate', 'manualArrivalDate', 'arrived', 'orderPinned'] as const;
 const fingerprint = (board: any) => ({
   items: Object.fromEntries(board.items.map((i: any) => [i.fhincd, Object.fromEntries(FIELDS.map(f =>
     [f, f === 'orderPinned' ? !!i[f] : i[f] ?? null]))])),
@@ -105,7 +105,11 @@ class Terminal {
   history: History[] = [];
   /** 実際に実行した操作。落ちた操作まで入る。 */
   executed: Step[] = [];
-  intent = { completion: new Map<string, boolean>(), arrival: new Map<string, boolean>(), move: new Map<string, string>() };
+  intent = { completion: new Map<string, boolean>(), arrival: new Map<string, boolean>(), move: new Map<string, string>(),
+    pin: new Map<string, boolean>(), due: new Map<string, string | null>() };
+  /** 「↶ 戻す」の履歴。画面の state と同じで、開き直すと消える。 */
+  undoable: any[] = [];
+  private historyId = 0;
   private running: Promise<void> | null = null;
   private stash: { board: any; saves: number } | null = null;
   /** 待ち操作がある間に届いていた盤面。useProjectedBoard の pendingRead にあたる。 */
@@ -117,7 +121,7 @@ class Terminal {
     this.outbox = web.createOutbox('d', { syncClock: true, changed() {}, current: () => true,
       canSend: async () => !net.offline, // 本番は送る前に端末の権限を読み、圏外なら送った印を付けずに止まる
       send: async (op: any, board: any) => {
-        beginSend(op, op.operationType !== 'placements' ? op.operationType : this.moves.has(op.originalOperationId ?? op.operationId) ? '移動' : '並べ替え',
+        beginSend(op, op.operationType !== 'placements' ? op.operationType : op.payload.restore ? '戻す' : this.moves.has(op.originalOperationId ?? op.operationId) ? '移動' : '並べ替え',
           (await this.outbox.read()).operations);
         return web.send(op, board);
       },
@@ -163,7 +167,7 @@ class Terminal {
   }
 
   /** placementWrites を、本番の書き込み待ち(ローカル運用の道)と同じつなぎで呼ぶ。 */
-  async write(view: { base: any; board: any }, act: (writes: any) => unknown, record: (ids: string[]) => void = () => {}) {
+  async write(view: { base: any; board: any }, act: (writes: any, enqueue: (write: any) => boolean) => unknown, record: (ids: string[]) => void = () => {}) {
     let queued: Promise<unknown> | undefined;
     let failed: unknown;
     const outbox = { enqueue: (input: any) => (queued = this.outbox.enqueue(input)) };
@@ -173,7 +177,7 @@ class Terminal {
       onSaved: () => write.onSaved?.({}, new Map()), onFailed: write.onFailed, onError: (error: unknown) => { failed = error; } });
     const writes = web.placementWrites(enqueueWrite, { current: view.board.items }, view.board.registeredFseibans ?? [], view.board.testBars ?? [],
       true, ['placements'], query, view.board);
-    const result = act(writes);
+    const result = act(writes, enqueueWrite);
     const ok = await this.accept(queued, record);
     if (!queued && failed) throw failed;
     await this.sync();
@@ -210,6 +214,11 @@ class Terminal {
     expect(differences(fingerprint(board), fingerprint(this.latest)), '決まりD[端末とサーバーが一致]: 送り終えた時').toEqual([]);
   }
 
+  /** 保存を受け付けた時に、画面が覚える「戻す」の1件を足す。 */
+  remember(entry: { orders: any[]; moveKey?: string; restoreResources?: any[] }) {
+    this.undoable = web.appendHistory(this.undoable, { id: ++this.historyId, scope: 'opseq', ...entry });
+  }
+
   async reload() { if (!net.offline) this.latest = await getBoard(); await this.shown(); }
   async fetchLate() { if (!net.offline) this.stash = { board: await getBoard(), saves: stats.saves }; }
 
@@ -234,6 +243,7 @@ class Terminal {
     await this.running;
     this.running = null;
     await this.outbox.close(); this.open();
+    this.undoable = [];
     await this.outbox.read();
     expect(await this.pendingView(), '決まり[開き直し]: 待ち操作と投影後の並びが開き直しで変わった').toEqual(before);
     if (!net.offline) { await this.reload(); await this.sync(); }
@@ -286,6 +296,8 @@ class Terminal {
     for (const [id, value] of this.intent.completion) { want.push([short(byId.get(id)), '完了', value]); got.push([short(byId.get(id)), '完了', byId.get(id).isCompleted]); }
     for (const [id, value] of this.intent.arrival) { want.push([short(byId.get(id)), '着', value]); got.push([short(byId.get(id)), '着', byId.get(id).manualArrivalDate != null]); }
     for (const [id, value] of this.intent.move) { want.push([short(byId.get(id)), '機械', value]); got.push([short(byId.get(id)), '機械', itemResource(byId.get(id))]); }
+    for (const [id, value] of this.intent.pin) { want.push([short(byId.get(id)), '固定', value]); got.push([short(byId.get(id)), '固定', !!byId.get(id).orderPinned]); }
+    for (const [id, value] of this.intent.due) { want.push([short(byId.get(id)), '日付', value]); got.push([short(byId.get(id)), '日付', byId.get(id).effectiveDueDate ?? null]); }
     expect(got, '決まりE[最後の意図が残る]').toEqual(want);
     const named = (order: Record<string, string[]>) => Object.fromEntries(Object.entries(order).map(([cd, list]) => [cd, list.map(id => short(byId.get(id)))]));
     const order = resources.every(cd => String(before[cd]) === String(truth.lanes[cd])) ? undefined : judgeOrder({ history: this.history,
@@ -299,7 +311,9 @@ class Terminal {
     }
 
     const saves = [...sent.values()];
-    for (const request of new Set([saves[0], saves[saves.length >> 1], saves[saves.length - 1]])) {
+    // 最初・中ほど・最後に加えて、保存先(固定・一括変更など)ごとの最後も送り直す。
+    const lastByUrl = new Map(saves.map(request => [request.url, request])).values();
+    for (const request of new Set([saves[0], saves[saves.length >> 1], saves[saves.length - 1], ...lastByUrl])) {
       if (!request) continue; // 保存が1件も無い並び
       const res = await app.inject({ method: request.method as 'PUT', url: request.url, headers: request.headers, payload: request.body as Buffer });
       expect(res.statusCode, `決まりG[2回送っても1回分]: ${request.url} ${res.body.slice(0, 300)}`).toBeLessThan(300);
@@ -317,7 +331,7 @@ class Terminal {
 }
 
 /* ---- 操作 ---- */
-type Kind = '並べ替え' | '移動' | '納期順' | '完了' | '着' | '圏外' | '復帰' | '応答を失う' | '応答を止める' | '放す' | '読み直し' | '遅い読み直し' | '遅い盤面が届く' | '開き直し' | '保存の接続が切れる' | '時刻';
+type Kind = '並べ替え' | '移動' | '納期順' | '完了' | '着' | '戻す' | '固定' | '一括変更' | '圏外' | '復帰' | '応答を失う' | '応答を止める' | '放す' | '読み直し' | '遅い読み直し' | '遅い盤面が届く' | '開き直し' | '保存の接続が切れる' | '時刻';
 type Step = [Kind, number[]];
 
 const at = <T>(list: readonly T[], n: number): T | undefined => list.length ? list[n % list.length] : undefined;
@@ -336,10 +350,11 @@ async function reorder(t: Terminal, a: number, b: number, after: boolean) {
   const before = { resourceCd: cd, itemIds: lane.map(i => i.itemId) };
   const order = web.droppedOrder(cd, proposed, proposed.find(i => i.itemId === item.itemId), before, undefined);
   const result = await t.write(view, writes => {
-    const placed = writes.drop(item, order, before, () => {}, () => {});
+    const remember = () => t.remember({ orders: [before] });
+    const placed = writes.drop(item, order, before, remember, () => {});
     if (placed !== undefined) return placed;
-    return writes.place(bulkWrite(board, cd, order.itemIds, order.movedIds));
-  }, () => t.history.push({ kind: '並び', resourceCd: cd }));
+    return writes.place({ ...bulkWrite(board, cd, order.itemIds, order.movedIds), onSaved: remember });
+  }, () => { t.history.push({ kind: '並び', resourceCd: cd }); if (order.pin) t.intent.pin.set(order.pin.itemId, order.pin.pinned); });
   return `${short(item)}→${after ? '後' : '前'}${short(target)} ${result}`;
 }
 
@@ -369,11 +384,13 @@ async function move(t: Terminal, a: number, m: number, p: number, after: boolean
   const order = web.droppedOrder(to, lane, movedItem, before[0], undefined);
   const byId = new Map<string, any>(board.items.map((i: any) => [i.itemId, i]));
   const members = order.itemIds.map((id: string) => byId.get(id));
-  const result = await t.write(view, writes => writes.place({ localRequest: { operationType: 'resource-move', moveKey: randomUUID(), payload: {
+  const moveKey = randomUUID();
+  const result = await t.write(view, writes => writes.place({ localRequest: { operationType: 'resource-move', moveKey, payload: {
     scheduleSource: 'both', sourceRevision: board.sourceRevision, move: { ...request, expectedMountedResourceCd: item.mountedResourceCd ?? null },
     items: members.map((i: any) => ({ ...pin(i), ...web.pinChange(order, i.itemId) })) } },
   label: '資源CD', laneResources: [from, to], itemIds: order.itemIds, seibans: [...new Set(members.map((i: any) => i.fseiban))], order: true,
-  apply: (display: unknown) => display }, before[0]), ids => { t.history.push({ kind: '並び', resourceCd: to }); t.intent.move.set(item.itemId, to); for (const id of ids) t.moves.add(id); });
+  apply: (display: unknown) => display, onSaved: () => t.remember({ moveKey, orders: before, restoreResources: [web.resourceRestore(item, from)] }) }, before[0]),
+  ids => { t.history.push({ kind: '並び', resourceCd: to }); t.intent.move.set(item.itemId, to); if (order.pin) t.intent.pin.set(order.pin.itemId, order.pin.pinned); for (const id of ids) t.moves.add(id); });
   return `${short(item)} ${from}→${to}(${target ? (after ? '後' : '前') + short(target) : '末尾'}) ${result}`;
 }
 
@@ -387,7 +404,7 @@ async function dueOrder(t: Terminal, lane: number, num: number, turn: number) {
   const key = (i: any) => (Number(short(i)) * (num * 2 + 1) + turn * 7) % 101;
   const merged: string[] = web.mergeOrder(ids, [...bars].sort((x, y) => bandAt(x) - bandAt(y) || key(x) - key(y)).map(i => i.itemId));
   if (merged.every((id, i) => id === ids[i])) return '';
-  const result = await t.write(view, writes => writes.place(bulkWrite(board, cd, merged)),
+  const result = await t.write(view, writes => writes.place({ ...bulkWrite(board, cd, merged), onSaved: () => t.remember({ orders: [{ resourceCd: cd, itemIds: ids }] }) }),
     () => t.history.push({ kind: '並び', resourceCd: cd }));
   return `${cd} ${ids.length}本 ${result}`;
 }
@@ -412,6 +429,82 @@ async function toggle(t: Terminal, a: number, arrival: boolean) {
   return `${short(item)} 完了=${complete} ${ok ? 'ok' : '断り'}`;
 }
 
+/** 「↶ 戻す」。usePlanningBoardPageGantt の restoreResourceOrder を、試験の操作が作る履歴の分だけ写している。 */
+async function undo(t: Terminal) {
+  const previous = t.undoable.at(-1);
+  if (!previous) return '';
+  const view = await t.shown(), board = view.board, items = byItemId(board);
+  const forget = () => { t.undoable = t.undoable.filter(entry => entry.id !== previous.id); };
+  const refused = () => { stats.refusedUndos++; return '戻せない'; };
+  const op = previous.orders[0].undoPlacement;
+  let placed: unknown;
+  const result = await t.write(view, writes => { placed = writes.undo(previous.orders[0], forget, () => {}, () => false); return placed; }, () => {
+    for (const group of op.payload.placements) {
+      t.history.push({ kind: '並び', resourceCd: group.resourceCd });
+      for (const ref of group.items) {
+        if (ref.orderPinned !== undefined) t.intent.pin.set(ref.itemId, ref.orderPinned);
+        if (t.intent.move.has(ref.itemId) || itemResource(items.get(ref.itemId)) !== group.resourceCd) t.intent.move.set(ref.itemId, group.resourceCd);
+      }
+    }
+  });
+  if (placed !== undefined) return placed === true ? `配置 ${result}` : refused();
+  // ここから画面の古い戻し方。完了した棒などがあって、配置の保存では戻せない時に通る。
+  if (previous.restoreResources) {
+    if (previous.restoreResources.some((restore: any) => !items.get(restore.itemId) || items.get(restore.itemId).isCompleted)) return refused();
+    throw new Error('試験が写していない戻し方に入った(資源CDを古い形で戻す)');
+  }
+  const snapshot = previous.orders[0], cd = snapshot.resourceCd;
+  const order = web.undoOrder({ resourceCd: cd, ids: snapshot.itemIds, items: board.items, previous, arrivalFilterEnabled: false, alternate: undefined,
+    positionLater: false, laneBars: (source: any[]) => web.laneBars(cd, source, board.testBars ?? [], board.registeredFseibans ?? [], board) });
+  if (order.itemIds.some((id: string) => !items.get(id) || items.get(id).isCompleted || itemResource(items.get(id)) !== cd)) return refused();
+  const bulk = await t.write(view, (_, enqueue) => enqueue({ ...bulkWrite(board, cd, order.itemIds), label: '順番を戻す', onSaved: forget }),
+    () => t.history.push({ kind: '並び', resourceCd: cd }));
+  return `${cd}の順番 ${bulk}`;
+}
+
+/** 「固定」の付け外し(usePlanningBoardPageGantt の enqueuePin の形)。 */
+async function togglePin(t: Terminal, a: number) {
+  const view = await t.shown();
+  const item: any = at(openItems(view.board), a);
+  if (!item) return '';
+  const pinned = !item.orderPinned;
+  const result = await t.write(view, (_, enqueue) => enqueue({ localRequest: { operationType: 'pins', payload: { sourceRevision: view.board.sourceRevision, pinned, items: [pin(item)] } },
+    affectsLoad: false, label: pinned ? '固定' : '固定の解除', itemIds: [item.itemId], seibans: [item.fseiban] }), () => t.intent.pin.set(item.itemId, pinned));
+  return `${short(item)} 固定=${pinned} ${result}`;
+}
+
+const DUE_DATES = ['2027-02-01', '2027-02-15', '2027-03-01'];
+
+/** 「一括変更」。画面の applyEditor と enqueueOverrides の形を写している(ダイアログは開いてすぐ「適用」)。 */
+async function bulkEdit(t: Terminal, a: number, count: number, choice: number, mode: number) {
+  const view = await t.shown(), board = view.board, open = openItems(board);
+  const originals: any[] = [...new Set(Array.from({ length: 1 + count % 3 }, (_, i) => at<any>(open, a + i)).filter(Boolean))];
+  const resourceCd = at([undefined, null, ...resources], choice);
+  const due = at([undefined, { kind: 'date', date: at(DUE_DATES, a)! }, { kind: 'offsetDays', days: 1 + a % 5 }, { kind: 'restore' }], mode);
+  if (!originals.length || (resourceCd === undefined && !due)) return '';
+  // 画面の canMoveResource(ページ内の関数で取り込めない)と同じ判定。移せない行が混じる変更は画面が送らない。
+  const movable = (item: any) => {
+    const from = web.planningBoardItemCategory(board.resourceCategories, item);
+    const to = board.resourceCategories?.[resourceCd ?? item.originalResourceCd ?? ''];
+    return !item.standardHoursMissing && (from && to ? from === to : true);
+  };
+  if (resourceCd !== undefined && !originals.every(movable)) return '';
+  const requests = originals.map(item => ({ itemId: item.itemId, itemRevision: item.itemRevision, overrideVersion: item.version,
+    ...(resourceCd !== undefined ? { resourceCd } : {}), ...(due ? { due } : {}) }));
+  const items = requests.map((request, i) => web.withExpectedMount(request, originals[i], true));
+  const patches = new Map(requests.map(request => [request.itemId, request]));
+  const applied: any[] = originals.map(item => web.applyOverride(item, patches.get(item.itemId)));
+  const result = await t.write(view, (_, enqueue) => enqueue({ localRequest: { operationType: 'overrides', payload: { sourceRevision: board.sourceRevision, items } },
+    label: `${items.length}件の変更`, itemIds: originals.map(i => i.itemId), seibans: [...new Set(originals.map(i => i.fseiban))],
+    laneResources: web.overrideResources(originals, patches) }), () => {
+    for (const item of applied) {
+      if (resourceCd !== undefined) t.intent.move.set(item.itemId, itemResource(item));
+      if (due) t.intent.due.set(item.itemId, item.effectiveDueDate ?? null);
+    }
+  });
+  return `${originals.map(short).join('/')} 資源CD=${resourceCd === undefined ? '変更なし' : resourceCd ?? '元に戻す'} 日付=${due?.kind ?? '変更なし'} ${result}`;
+}
+
 class Command implements AsyncCommand<object, Terminal> {
   private detail = '';
   constructor(readonly kind: Kind, readonly n: readonly number[] = []) {}
@@ -426,6 +519,8 @@ class Command implements AsyncCommand<object, Terminal> {
       case '移動': await named(move(t, a, b, c, !!(d % 2))); break;
       case '納期順': await named(dueOrder(t, a, b, c)); break;
       case '完了': await named(toggle(t, a, false)); break; case '着': await named(toggle(t, a, true)); break;
+      case '戻す': await named(undo(t)); break; case '固定': await named(togglePin(t, a)); break;
+      case '一括変更': await named(bulkEdit(t, a, b, c, d)); break;
       case '圏外': net.offline = true; break; case '復帰': net.offline = false; await t.sync(); break;
       case '応答を失う': net.loseNext = true; break; case '応答を止める': net.holdNext = !net.held; break;
       case '放す': done = !!net.held; await t.release(); await t.sync(); break;
@@ -448,6 +543,7 @@ const command = (kind: Kind, ...args: fc.Arbitrary<number>[]) => args.length
 const commandArbitraries = [
   command('並べ替え', n, n, n), command('並べ替え', n, n, n), command('移動', n, n, n, n), command('移動', n, n, n, n),
   command('納期順', n, n, n), command('完了', n), command('完了', n), command('着', n), command('着', n),
+  command('戻す'), command('戻す'), command('固定', n), command('一括変更', n, n, n, n),
   command('圏外'), command('復帰'), command('応答を失う'), command('応答を止める'), command('放す'),
   command('読み直し'), command('遅い読み直し'), command('遅い盤面が届く'), command('開き直し'), command('保存の接続が切れる'), command('時刻', fc.integer({ min: 1, max: 300 }))
 ];
@@ -472,7 +568,7 @@ async function terminal() {
   const board = await getBoard();
   const state = fingerprint(board);
   // 版は保存の作り直しで変わるので、種データかどうかは版を除いて見る。
-  const plain = { lanes: state.lanes, items: Object.values(state.items).map((i: any) => [i.effectiveResourceCd, i.isCompleted, i.manualArrivalDate]) };
+  const plain = { lanes: state.lanes, items: Object.values(state.items).map((i: any) => [i.effectiveResourceCd, i.isCompleted, i.manualArrivalDate, i.effectiveDueDate, !!i.orderPinned]) };
   seeded ??= plain as never;
   expect(board.items).toHaveLength(rows.length);
   expect(board.items.filter((i: any) => !i.isFirstProcess)).toHaveLength(priorRows.length);
@@ -523,15 +619,16 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const idb = createRequire(root + 'main.tsx').resolve('idb');
     for (const id of [idb, idb.replace(/index\.cjs$/, 'index.js')]) vi.doMock(id, () => ({ openDB, default: { openDB } }));
     const gp = root + 'features/kiosk/grindingPlanningBoard/';
-    const [box, sender, hook, writes, placements, band, pageModel, sort, merge, projection, http, client] = await Promise.all([
+    const [box, sender, hook, writes, placements, band, pageModel, sort, merge, projection, undoOrder, http, client] = await Promise.all([
       'offline/planningBoardOutbox.ts', 'offline/planningBoardOutboxSender.ts', 'offline/usePlanningBoardOutbox.ts', 'planningBoardPlacementWrites.ts',
       'planningBoardPlacements.ts', 'planningBoardReorderBand.ts', 'planningBoardPageModel.ts', 'sortGrindingPlanningBoardItems.ts',
-      'mergeVisibleResourceOrder.ts', 'offline/planningBoardProjection.ts', '../../../api/http.ts',
+      'mergeVisibleResourceOrder.ts', 'offline/planningBoardProjection.ts', 'planningBoardUndoOrder.ts', '../../../api/http.ts',
       '../../../api/domains/production-schedule/grinding-planning-board.ts'].map(path => import(gp + path)));
     web = { createOutbox: box.createPlanningBoardOutbox, PreconditionError: box.PlanningBoardOutboxPreconditionError, send: sender.sendPlanningBoardOperation,
       enqueueLocal: hook.enqueueLocalPlanningBoardWrite, placementWrites: writes.placementWrites, pinChange: writes.pinChange,
       droppedOrder: placements.droppedOrder, sameBand: band.samePlanningBoardReorderBand, applyOverride: pageModel.applyOptimisticOverride,
-      withExpectedMount: pageModel.withExpectedMount, laneBars: sort.planningBoardLaneBars, mergeOrder: merge.mergeVisibleResourceOrder,
+      withExpectedMount: pageModel.withExpectedMount, appendHistory: pageModel.appendResourceOrderHistory, resourceRestore: pageModel.resourceRestore,
+      overrideResources: pageModel.planningBoardOverrideResources, planningBoardItemCategory: pageModel.planningBoardItemCategory, undoOrder: undoOrder.planningBoardUndoOrder, laneBars: sort.planningBoardLaneBars, mergeOrder: merge.mergeVisibleResourceOrder,
       projectDisplay: projection.projectDisplay, scopeKey: projection.scopeKey, api: http.api, getBoard: client.getKioskGrindingPlanningBoardSnapshot };
     web.api.defaults.adapter = createAdapter(app, web, stats);
     vi.spyOn(Date, 'now').mockImplementation(() => realNow() + clock);
@@ -565,8 +662,22 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     } finally { await t.dispose(); }
   }, 120000);
 
+  it.skipIf(REPLAY)('決まった手順: 戻す・固定・一括変更', async () => {
+    const t = await terminal();
+    const steps = [new Command('並べ替え', [0, 1, 0]), new Command('戻す'), new Command('移動', [3, 0, 2, 0]), new Command('戻す'),
+      new Command('納期順', [2, 3, 1]), new Command('圏外'), new Command('戻す'), new Command('固定', [4]), new Command('一括変更', [6, 2, 3, 1]),
+      new Command('開き直し'), new Command('復帰'), new Command('固定', [4])];
+    try {
+      for (const step of steps) await step.run({}, t);
+      console.log('決まった手順', steps.join(' → '));
+      expect(t.accepted.size).toBe(9);
+      expect(await t.finish(), '決まった手順では既知を許さない').toBeUndefined();
+      expect(refusals).toEqual([]);
+    } finally { await t.dispose(); }
+  }, 120000);
+
   it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
-    Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, reapplied: 0, commands: {} });
+    Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, refusedUndos: 0, reapplied: 0, commands: {} });
     stale.clear();
     Object.assign(reverted, { count: 0, progress: 0, example: '' });
     const started = performance.now();
@@ -609,7 +720,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       await active?.catch(() => undefined); // 時間切れで打ち切った1通りも、片付ける前に終わりを待つ
       const elapsed = performance.now() - started;
       console.log(`並び=${stats.runs} ${JSON.stringify(stats.commands)} 保存=${stats.saves} 経過=${Math.round(elapsed / 1000)}秒 `
-        + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
+        + `毎分=${(stats.runs / elapsed * 60000).toFixed(1)}並び 古い形bulk=${stats.legacyBulk} 断られたenqueue=${stats.refusedEnqueues} 戻せなかった戻す=${stats.refusedUndos} やり直し=${stats.reapplied} 版の古さの断り=${JSON.stringify([...stale.values()])} `
         + `既知として通した断り: ${(['応答を失った先の操作', '応答を失った先の操作(列の版)', '追い越し'] as const)
           .map(kind => `${kind}=${[...stale.values()].filter(row => row.known === kind).reduce((sum, row) => sum + row.count, 0)}`).join(' ')}`);
       console.log(`既知として通した並びのずれ: 完了の戻し=${reverted.count}(うち工程の数も違った=${reverted.progress})${reverted.example ? ' 例: ' + reverted.example : ''}`);

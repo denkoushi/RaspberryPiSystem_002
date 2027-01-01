@@ -1,5 +1,6 @@
-import { resourceOrderRanks } from '@raspi-system/shared-types';
+import { CROWDED_RANKS, resourceOrderRanks } from '@raspi-system/shared-types';
 
+import { planningBoardItemResource } from '../../planningBoardItemResource';
 import { applyOptimisticOverride, type RestoreDisplay } from '../../planningBoardPageModel';
 import { holdsTestBars } from '../../planningBoardReorderBand';
 import { planningBoardLaneBars, type ProcessOrders as Board } from '../../sortGrindingPlanningBoardItems';
@@ -37,7 +38,9 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
     }
     const wanted = lane.flatMap((i, n) => [...slots.get(n) ?? [], i.itemId]).concat(slots.get(lane.length) ?? []);
     const current = wanted.map(id => byId.get(id) ?? testById.get(id)!);
-    if (request.restore && !holdsTestBars([cd], tests) &&
+    // The one deliberate change since the copy: a bar arriving where it already sorts, behind no rank or a crowded one, gets no rank.
+    const unnumbered = () => !items.some(i => moving.has(i.itemId) && planningBoardItemResource(i) === cd) && request.placements.filter(group => group.resourceCd === cd).every(g => (current.find(bar => bar.itemId === g.after)?.alternateRank ?? 0) < CROWDED_RANKS);
+    if ((request.restore || unnumbered()) && !holdsTestBars([cd], tests) &&
         planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === wanted[n])) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;

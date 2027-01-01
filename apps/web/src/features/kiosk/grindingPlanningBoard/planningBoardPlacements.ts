@@ -1,4 +1,4 @@
-import { GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, longestNonDecreasing, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
+import { CROWDED_RANKS, GRINDING_PLANNING_BOARD_RESOURCE_ORDER_ITEM_LIMIT, laneHasEnteredPiece, longestNonDecreasing, planningBoardRankBand, resourceOrderRanks } from '@raspi-system/shared-types';
 
 import { movableAlternatePiece, type laneAlternation } from './gantt/planningBoardAlternateOrder';
 import { neighbour } from './offline/planningBoardSeibanEdits';
@@ -232,7 +232,10 @@ export function projectPlacements(items: Item[], order: string[], request: Reque
       if (slot) for (const id of slot) current.push(byId.get(id)!);
       if (n < lane.length) current.push(lane[n]!);
     }
-    if (request.restore && !holdsTestBars([cd], tests) &&
+    // Like the server: a bar arriving where it already sorts gets a number only behind a rank above the crowded ones.
+    // Moves within a lane keep theirs, so that a chosen rank still shows.
+    const unnumbered = () => !items.some(i => moving.has(i.itemId) && planningBoardItemResource(i) === cd) && groups.every(g => (current.find(bar => bar.itemId === g.after)?.alternateRank ?? 0) < CROWDED_RANKS);
+    if ((request.restore || unnumbered()) && !holdsTestBars([cd], tests) &&
         planningBoardLaneBars(cd, current as Item[], undefined, order, board).every((i, n) => i.itemId === current[n]!.itemId)) continue;
     let end = current.length - 1;
     while (end >= 0 && !moving.has(current[end]!.itemId) && current[end]!.alternateRank == null) end--;

@@ -5,7 +5,7 @@ PC が自分で、製番ボードの操作をランダムに組み合わせて�
 ## 何を見るか
 
 - 試験は `apps/api/src/routes/kiosk/production-schedule/__tests__/planning-board-operation-sequences.integration.test.ts`。端末の本物の送信待ちと、本物の API・DB を使う。
-- 並べ替え・移動・完了・着・圏外・応答の遅れや失われ方・開き直しを組み合わせ、「操作が消えない」「端末とサーバーが一致する」などの決まりを確かめる。
+- 並べ替え・移動・納期順・完了・着・戻す・固定・一括変更(資源CD・日付)・圏外・応答の遅れや失われ方・開き直しを組み合わせ、「操作が消えない」「端末とサーバーが一致する」などの決まりを確かめる。
 - 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
 
 ## 3つの使い方

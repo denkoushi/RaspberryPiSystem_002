@@ -1,5 +1,7 @@
 export const MAX_ALTERNATE_RANK = 2_147_483_647;
 export const CONTIGUOUS_RANKS = 10;
+/** Finished orders keep ranks up to about 6,400 for years, so ranks below this are crowded. */
+export const CROWDED_RANKS = 1 << 16;
 
 /** Indexes of a longest subsequence that never decreases. Missing values are skipped. */
 export function longestNonDecreasing(values: readonly (number | null | undefined)[]): number[] {
