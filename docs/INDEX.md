@@ -1,4 +1,5 @@
 # ドキュメント索引
+- Mac を閉じたまま、iPhone の画面の承認で本番へ反映する(専用の鍵、パスキーの署名、戻し方): [ExecPlan](./plans/mac-less-release-approval-execplan.md)
 - 指で入力の再現試験と短いつまみの確認 [ExecPlan](./plans/finger-pointer-replay.md)
 - 検査図面の矢視先端に付随するX/Y寸法線: [Plan](./plans/2026-11-17-inspection-drawing-callout-dims.md)
 
