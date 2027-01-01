@@ -29,11 +29,13 @@
  */
 import { randomUUID } from 'node:crypto';
 
+import type { InventoryNfcTagKind, InventoryTransactionAction } from '@prisma/client';
 import Fastify, { type FastifyInstance } from 'fastify';
 import * as fc from 'fast-check';
 import type { AsyncCommand } from 'fast-check';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { DEFAULT_INVENTORY_PLANT } from '../../services/item-inventory/item-inventory.helpers.js';
 import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
 
 const positive = (value: string | undefined, fallback: number) =>
@@ -74,13 +76,12 @@ const devices: { id: string; apiKey: string }[] = [];
 const stats = { runs: 0, saves: 0, commands: {} as Record<string, number>, refused: {} as Record<string, number> };
 
 // ---- あるべき姿 ----
-type Action = 'REGISTER' | 'ISSUE' | 'RESTOCK' | 'CANCEL' | 'CORRECTION' | 'LOCATION_CHANGE' | 'TAG_REPLACEMENT';
 type Txn = {
-  id?: string; createdAt?: string; action: Action; item: number; comp: string | null;
+  id?: string; createdAt?: string; action: InventoryTransactionAction; item: number; comp: string | null;
   delta: number; before: number; after: number; client: number; reversalOf: Txn | null;
 };
 type Comp = { id: string; item: number; drawer: string; stock: number; point: number | null; ordered: boolean; last: Txn | null };
-type Tag = { id?: string; kind: 'ITEM' | 'QUANTITY' | 'RESTOCK'; quantity: number | null; comp: string | null };
+type Tag = { id?: string; kind: InventoryNfcTagKind; quantity: number | null; comp: string | null };
 type World = {
   items: { id: string; deleted: boolean }[];
   shelfId: string;
@@ -139,7 +140,7 @@ class Terminals {
     const refuse = (status: number, message: string) => ({ status, message });
     const comp = (id: string) => w.comps.find((c) => c.id === id);
     const tagOf = (id: string) => [...w.tags].find(([, t]) => t.comp === id)?.[0];
-    const txn = (action: Action, c: { id: string; item: number }, before: number, after: number, reversalOf: Txn | null = null): Txn => {
+    const txn = (action: InventoryTransactionAction, c: { id: string; item: number }, before: number, after: number, reversalOf: Txn | null = null): Txn => {
       const made: Txn = { action, item: c.item, comp: c.id, delta: after - before, before, after, client: dev, reversalOf };
       w.txns.push(made);
       return made;
@@ -305,7 +306,7 @@ class Terminals {
   /** 画面が送る形。 */
   private wire(dev: number, req: Req): { method: 'POST' | 'PUT' | 'DELETE'; path: string; body?: object; admin: boolean } {
     const w = this.world;
-    const plant = 'mishima';
+    const plant = DEFAULT_INVENTORY_PLANT;
     const setup = (method: 'POST' | 'PUT' | 'DELETE', path: string, body?: object) => ({ method, path, body, admin: true });
     switch (req.op) {
       case 'nfc':
@@ -440,7 +441,7 @@ class Terminals {
   /** 画面を開き直す。一覧の返事を DB と同じあるべき姿と比べてから覚える。 */
   private async refresh(dev: number) {
     const w = this.world;
-    const json = await this.get(dev, `items?plant=mishima${dev === ADMIN ? '' : '&catalog=true'}`);
+    const json = await this.get(dev, `items?plant=${DEFAULT_INVENTORY_PLANT}${dev === ADMIN ? '' : '&catalog=true'}`);
     const mine = (json.items as { id: string; compartments: { id: string; stockQuantity: number; reorderPoint: number | null; reorderedAt: string | null; itemTagUid: string | null }[] }[])
       .filter((i) => w.items.some((item) => item.id === i.id));
     const comps = w.comps.map((c) => this.shown(c));
@@ -496,7 +497,7 @@ class Terminals {
   private async scan(dev: number, uid: string, delivery: Delivery) {
     const term = this.terminals[dev]!;
     const tag = this.world.tags.get(uid);
-    const { tag: got } = await this.get(dev, `tags/resolve?plant=mishima&uid=${encodeURIComponent(uid)}`);
+    const { tag: got } = await this.get(dev, `tags/resolve?plant=${DEFAULT_INVENTORY_PLANT}&uid=${encodeURIComponent(uid)}`);
     const comp = tag?.comp ? this.shown(this.world.comps.find((c) => c.id === tag.comp)!) : null;
     await this.readCompare(`端末${dev} のタグ読み取り ${uid}`,
       got && [got.kind, got.quantity, got.compartment?.id ?? null, got.compartment?.stockQuantity ?? null],
