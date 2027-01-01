@@ -362,9 +362,14 @@ class Terminals {
     }
   }
 
+  /** 手順ごとの結果。効いた手順は 'o'、断られたか何もしなければ '-'。 */
+  outcomes = '';
+
   async step([kind, values]: Step) {
     this.executed.push([kind, [...values]]);
-    if (await this.apply(kind, values)) count(stats.commands, kind);
+    const done = await this.apply(kind, values);
+    this.outcomes += done ? 'o' : '-';
+    if (done) count(stats.commands, kind);
   }
 
   async statuses() {
@@ -380,21 +385,22 @@ const WEIGHTS: Record<Kind, number> = {
 /** 途中の段階から始めて、確定とその後まで届く回を増やす。values は [端末, 番号]。 */
 const FILLED: Step[] = [['開く', [0]], ['社員証', [0, 0]], ['入力', [0, 0]], ['入力', [0, 1]]];
 const STAGES: Step[][] = [[], [['開く', [0]], ['開く', [1]]], FILLED, [...FILLED, ['開く', [1]]]];
-const FIXED: [name: string, steps: Step[], statuses: string[]][] = [
+/** 手順、最後の票の状態、手順ごとの期待する結果(断られるべき手順は '-')。 */
+const FIXED: [name: string, steps: Step[], statuses: string[], outcomes: string][] = [
   ['入力→確定→無効化→作り直し', [...FILLED, ['確定', [0]], ['再送', [0]], ['取消・無効化', [0]], ['再送', [0]], ['開く', [0]]],
-    ['INVALIDATED', 'DRAFT']],
+    ['INVALIDATED', 'DRAFT'], 'ooooo-o-o'],
   ['取消→再送→作り直し', [...FILLED, ['開く', [1]], ['取消・無効化', [0]], ['再送', [0]], ['入力', [1, 2]], ['確定', [1]], ['開く', [1]]],
-    ['CANCELLED', 'DRAFT']],
+    ['CANCELLED', 'DRAFT'], 'oooooo---o'],
   ['別の端末は断られ、引き継いで確定', [...FILLED, ['開く', [1]], ['社員証', [1, 1]], ['引き継ぐ', [1, 3]], ['引き継ぐ', [1, 0]],
-    ['入力', [0, 2]], ['入力', [1, 3]], ['取消・無効化', [0]], ['確定', [1]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED']],
+    ['入力', [0, 2]], ['入力', [1, 3]], ['取消・無効化', [0]], ['確定', [1]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED'], 'ooooo--o-o-o--'],
   ['占有が切れた後は別の端末が保存できる', [...FILLED, ['開く', [1]], ['3分経過', []], ['入力', [1, 2]], ['入力', [0, 4]],
-    ['確定', [0]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED']],
+    ['確定', [0]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED'], 'ooooooo--oo'],
   ['応答を失っても確定は1回', [...FILLED, ['応答を失う', [0, 1]], ['入力', [0, 2]], ['確定', [0]], ['応答を失う', [0, 0]], ['再送', [0]],
-    ['確定', [0]], ['開き直し', [0]]], ['FINALIZED']],
+    ['確定', [0]], ['開き直し', [0]]], ['FINALIZED'], 'ooooo-oo--o'],
   ['開く・取消の応答を失う', [['応答を失う', [0, 0]], ['開く', [0]], ['開く', [0]], ['応答を失う', [0, 0]], ['取消・無効化', [0]],
-    ['取消・無効化', [0]], ['開く', [0]]], ['CANCELLED', 'DRAFT']],
+    ['取消・無効化', [0]], ['開く', [0]]], ['CANCELLED', 'DRAFT'], 'o-oo--o'],
   ['無効・未登録の社員証と、断られる値', [['開く', [0]], ['社員証', [0, 4]], ['社員証', [0, 5]], ['入力', [0, 16]], ['確定', [0]],
-    ['入力', [0, 18]], ['入力', [0, 0]], ['入力', [0, 1]], ['確定', [0]], ['社員証', [0, 1]], ['確定', [0]]], ['FINALIZED']]
+    ['入力', [0, 18]], ['入力', [0, 0]], ['入力', [0, 1]], ['確定', [0]], ['社員証', [0, 1]], ['確定', [0]]], ['FINALIZED'], 'o-----oo-oo']
 ];
 
 let runNumber = 0;
@@ -472,8 +478,9 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     else process.env.DATABASE_URL = originalDatabaseUrl;
   }, 120000);
 
-  it.skipIf(REPLAY).each(FIXED)('決まった手順: %s', async (_name, steps, statuses) => {
+  it.skipIf(REPLAY).each(FIXED)('決まった手順: %s', async (_name, steps, statuses, outcomes) => {
     const terminals = await play(async (t) => { for (const step of steps) await t.step(step); });
+    expect(terminals.outcomes).toEqual(outcomes);
     expect(await terminals.statuses()).toEqual(statuses);
   }, 120000);
 
