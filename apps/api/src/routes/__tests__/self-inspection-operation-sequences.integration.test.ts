@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import Fastify, { type FastifyInstance } from 'fastify';
 import * as fc from 'fast-check';
-import type { type AsyncCommand } from 'fast-check';
+import type { AsyncCommand } from 'fast-check';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
