@@ -55,6 +55,13 @@ COPY scripts/hermes-search ./scripts/hermes-search
 # Kiosk operation guide: read-only business Hermes source (KIOSK_OPERATION_GUIDE_DIR).
 COPY docs/kiosk-operation-guide ./docs/kiosk-operation-guide
 
+# テストと点検用のファイルは実行時に使わない。compile の前に消し、src と dist のどちらにも
+# 入れない(API イメージの圧縮サイズ予算)。本体がテストを import していれば build が失敗する。
+# scripts/hermes-search のテストは release rehearsal がイメージ内で実行するので残す。
+RUN find apps/api packages -name node_modules -prune -o \
+  \( -name __tests__ -o -path apps/api/src/test -o -name '*.test.ts' -o -name '*.spec.ts' \) \
+  -prune -exec rm -rf {} +
+
 WORKDIR /app/packages/shared-types
 RUN nice -n 10 pnpm build
 
