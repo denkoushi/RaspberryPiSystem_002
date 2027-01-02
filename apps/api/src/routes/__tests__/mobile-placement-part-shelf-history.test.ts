@@ -64,18 +64,19 @@ describe('mobile-placement part shelf history', () => {
     try {
       db.exec(`
         CREATE TABLE OrderPlacementEvent(id, slip_kind DEFAULT 'manufacturing_order', manufacturingOrderBarcodeRaw, branchNo, createdAt,
-          actionType, shelfCodeRaw, placedAt, scheduleSnapshot DEFAULT '{"FHINCD":"P"}');
+          actionType, shelfCodeRaw, placedAt, is_stale DEFAULT NULL, scheduleSnapshot DEFAULT '{"FHINCD":"P"}');
         INSERT INTO OrderPlacementEvent(id, manufacturingOrderBarcodeRaw, branchNo, createdAt,
-          actionType, shelfCodeRaw, placedAt) VALUES
-          (0,'MO',1,0,'CREATE_BRANCH','old',0),
-          (1,'MO',1,1,'CREATE_BRANCH','A',1),
-          (2,'MO',1,2,'MOVE_BRANCH','B',11),
-          (3,'MO',1,3,'MOVE_BRANCH','stale',5),
-          (4,'MO',1,4,'MOVE_BRANCH','B',17),
-          (5,'MO',1,5,'MOVE_BRANCH','C',22),
-          (6,'MO',1,6,'MOVE_BRANCH','C',31),
-          (7,'MO',2,2,'CREATE_BRANCH','D',2),
-          (8,'MO',3,2,'CREATE_BRANCH','picked-up',2);
+          actionType, shelfCodeRaw, placedAt, is_stale) VALUES
+          (0,'MO',1,0,'CREATE_BRANCH','old',0,NULL),
+          (1,'MO',1,1,'CREATE_BRANCH','A',1,NULL),
+          (2,'MO',1,2,'MOVE_BRANCH','B',11,0),
+          (3,'MO',1,3,'MOVE_BRANCH','stale',5,NULL),
+          (4,'MO',1,4,'MOVE_BRANCH','B',17,0),
+          (5,'MO',1,5,'MOVE_BRANCH','C',22,0),
+          (6,'MO',1,6,'MOVE_BRANCH','C',31,0),
+          (7,'MO',2,2,'CREATE_BRANCH','D',2,NULL),
+          (8,'MO',3,2,'CREATE_BRANCH','picked-up',2,0),
+          (9,'MO',4,2,'CREATE_BRANCH','tombstone-stale',2,1);
       `);
       const sql = String(query.mock.calls[0]![0]).replace('BTRIM', 'TRIM').replace('::int', '')
         .replace("CURRENT_TIMESTAMP - INTERVAL '365 days'", '0').replace("INTERVAL '10 minutes'", '10');

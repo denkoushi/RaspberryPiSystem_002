@@ -6,7 +6,7 @@ import { findPurchaseOrderLookupRows } from '../../purchase-order-lookup/purchas
 import { listPartShelfHistory, registerOrderPlacement } from '../mobile-placement-order-placement.service.js';
 
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  orderPlacementEvent: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+  orderPlacementEvent: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), findUniqueOrThrow: vi.fn() },
   orderPlacementBranchState: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
   clientDevice: { findUnique: vi.fn() }, csvDashboardRow: { findFirst: vi.fn() }, $transaction: vi.fn(), $queryRaw: vi.fn(),
 } }));
@@ -540,7 +540,7 @@ describe('order placement replay of stale records', () => {
     vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(createdEvent as never);
     vi.mocked(prisma.orderPlacementBranchState.findUnique).mockResolvedValue(null);
     vi.mocked(prisma.orderPlacementBranchState.findMany).mockResolvedValue([olderOpposite] as never);
-    vi.mocked(prisma.orderPlacementEvent.findMany).mockResolvedValue([{ id: 'ev-1', placedAt: new Date('2026-10-27T09:00:00Z') }] as never);
+    vi.mocked(prisma.orderPlacementEvent.findUniqueOrThrow).mockResolvedValue({ id: 'ev-1', placedAt: new Date('2026-10-27T09:00:00Z') } as never);
     const replay = await registerOrderPlacement({ ...input, branchNo: 0, clientRecordId: 'tombstone-only' });
     expect(replay).toEqual({
       event: createdEvent, branchState: { id: '', branchNo: 0, shelfCodeRaw: '' }, resolvedRowId: null, action: 'stale'

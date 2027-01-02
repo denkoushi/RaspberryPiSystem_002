@@ -74,6 +74,20 @@ export type RegisterOrderPlacementInput = {
 
 const oppositeBranchFilter = (branchNo: number) => (branchNo === 0 ? { gt: 0 } : 0);
 
+async function findNewestConflictBranch<T extends { lastEventId: string | null; updatedAt: Date }>(
+  db: Prisma.TransactionClient,
+  conflicts: T[]
+): Promise<{ state: T; placedAt: Date } | undefined> {
+  if (conflicts.length === 0) return undefined;
+  const conflictEvents = await Promise.all(conflicts.map(async (state) => ({
+    state,
+    placedAt: state.lastEventId
+      ? (await db.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })).placedAt
+      : state.updatedAt
+  })));
+  return conflictEvents.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())[0];
+}
+
 async function findReplay(clientRecordId: string, db: Prisma.TransactionClient = prisma) {
   const event = await db.orderPlacementEvent.findUnique({ where: { clientRecordId } });
   if (!event) return null;
@@ -90,21 +104,8 @@ async function findReplay(clientRecordId: string, db: Prisma.TransactionClient =
       const conflictStates = await db.orderPlacementBranchState.findMany({
         where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: branchFilter }
       });
-      if (conflictStates.length > 0) {
-        const lastEventIds = conflictStates.map((s) => s.lastEventId).filter((id): id is string => Boolean(id));
-        const lastEvents = lastEventIds.length > 0
-          ? await db.orderPlacementEvent.findMany({
-              where: { id: { in: lastEventIds } },
-              select: { id: true, placedAt: true }
-            })
-          : [];
-        const placedAtById = new Map(lastEvents.map((e) => [e.id, e.placedAt]));
-        const newerConflicts = conflictStates
-          .map((s) => ({ state: s, placedAt: (s.lastEventId && placedAtById.get(s.lastEventId)) || s.updatedAt }))
-          .filter((item) => event.placedAt < item.placedAt)
-          .sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime());
-        current = newerConflicts[0]?.state ?? null;
-      }
+      const newestConflict = await findNewestConflictBranch(db, conflictStates);
+      current = newestConflict && event.placedAt < newestConflict.placedAt ? newestConflict.state : null;
     }
     if (current) {
       return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
@@ -268,13 +269,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
         where: { manufacturingOrderBarcodeRaw: manufacturingOrderStored }
       });
       const conflicts = states.filter((state) => input.branchNo === 0 ? state.branchNo > 0 : state.branchNo === 0);
-      const conflictEvents = await Promise.all(conflicts.map(async (state) => ({
-        state,
-        placedAt: state.lastEventId
-          ? (await tx.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })).placedAt
-          : state.updatedAt
-      })));
-      const newestConflict = conflictEvents.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())[0];
+      const newestConflict = await findNewestConflictBranch(tx, conflicts);
       const staleConflict = newestConflict && placedAt < newestConflict.placedAt;
       if (input.branchNo !== undefined) {
         const state = states.find((item) => item.branchNo === input.branchNo);
