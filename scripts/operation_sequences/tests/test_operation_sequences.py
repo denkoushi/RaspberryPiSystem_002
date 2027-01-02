@@ -309,6 +309,7 @@ class GateTest(unittest.TestCase):
         self.marker = "SELF_INSPECTION_SEQUENCE_REPLAY OPSEQ_RESULT\nawait import('./helpers.js');\n"
         self.put(self.test, self.marker)
         self.put(self.helper, "new helper")
+        self.put(Path("apps/api/src/app.ts"), "new app")  # 機能を決められない変更は全機能
         self.ref = self.commit()
         self.random: list = []  # 反映する版のランダムで落ちる手順
         self.fails: dict[str, dict] = {}  # 版 -> {手順の JSON: 破れる決まり}
@@ -375,6 +376,57 @@ class GateTest(unittest.TestCase):
         self.assertIn("自主検査: 合格。8通り", text)
         self.assertIn("判定: 合格", text)
         self.assertEqual(self.seen_at_base, [])
+
+    def change(self, **files):
+        """本番の版に files だけを足した版を、反映する版にする。"""
+        paths = [f"apps/api/src/routes/{area}.ts" for area in ("board", "inspection")]
+        ledger_text = json.dumps({"features": [{"area": "planning-board", "paths": paths[:1]},
+                                               {"area": self.AREA, "paths": paths[1:]}]})
+        self.put(Path("scripts/operation_sequences/features.json"), ledger_text)
+        self.put(self.test, self.marker)
+        self.put(Path("apps/api", cli.AREAS["planning-board"][1]), "PLANNING_BOARD_SEQUENCE_REPLAY OPSEQ_RESULT\n")
+        self.base = self.commit()
+        for path, text in files.items():
+            self.put(Path(path), text)
+        self.ref = self.commit()
+
+    def test_change_of_one_area_runs_only_that_area(self):
+        self.change(**{"apps/api/src/routes/board.ts": "x", "docs/a.md": "x"})
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn("流す機能: 製番ボード", text)
+        self.assertIn("製番ボード: 合格", text)
+        self.assertNotIn("自主検査", text)
+
+    def test_tests_docs_and_tools_only_skip_the_gate(self):
+        self.change(**{"docs/a.md": "x", "scripts/tool.py": "x", "apps/web/src/a.test.tsx": "x"})
+        self.stopped = {("random", self.ref)}
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn("判定: 合格(点検は飛ばした。", text)
+
+    def test_unknown_change_runs_every_area(self):
+        paths = ["docs/kiosk-operation-guide/a.md", "new-place/a", "packages/shared-types/src/a.ts"]
+        self.change(**{path: "x" for path in ["apps/api/src/routes/board.ts", *paths]})
+        code, text = self.gate()
+        self.assertEqual(code, 0, text)
+        self.assertIn(f"全機能を流す: 機能を決められない変更 3件({'、'.join(paths)})", text)
+        self.assertIn("自主検査: 合格", text)
+
+    def test_listed_file_that_another_place_imports_runs_every_area(self):
+        self.change(**{"apps/api/src/routes/board.ts": "x", "apps/api/src/other.ts": "from './routes/board.js'"})
+        self.assertIn("全機能を流す", self.gate()[1])
+        self.base = self.ref
+        self.put(Path("apps/api/src/routes/board.ts"), "y")
+        self.ref = self.commit()
+        self.assertIn("全機能を流す: 機能を決められない変更 1件(apps/api/src/routes/board.ts)", self.gate()[1])
+
+    def test_chosen_area_with_a_new_failure_stops_the_release(self):
+        self.change(**{"apps/api/src/routes/inspection.ts": "x"})
+        self.random = [LONG]
+        self.assertEqual(self.gate()[0], 1)
+        self.stopped = {("random", self.ref)}
+        self.assertEqual(self.gate()[0], 2)
 
     def test_failure_that_passes_in_production_stops_the_release(self):
         self.random = [LONG]

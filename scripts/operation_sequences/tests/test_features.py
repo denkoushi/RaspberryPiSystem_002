@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import re
 import unittest
 
 from scripts.operation_sequences import cli, features
@@ -15,8 +16,25 @@ class FeatureLedgerTest(unittest.TestCase):
         self.assertEqual(features.problems(self.data, self.found, cli.AREAS), [])
 
     def test_area_without_a_feature_fails(self):
-        areas = [*cli.AREAS, "new-area"]
+        areas = {**cli.AREAS, "new-area": ("新", "src/new.integration.test.ts", "NEW_")}
         self.assertEqual(features.problems(self.data, self.found, areas), ["どの機能にも無い area: new-area"])
+
+    def test_paths_that_are_missing_or_shared_fail(self):
+        data = copy.deepcopy(self.data)
+        entry = next(f for f in data["features"] if f["area"] == "planning-board")
+        entry["paths"] = ["apps/api/src/lib/prisma.ts", "apps/web/src/gone/"]
+        lines = features.problems(data, self.found, cli.AREAS)
+        self.assertEqual(lines[0], "実在しない paths: apps/web/src/gone/")
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("専用でない paths: apps/api/src/lib/prisma.ts", lines[1])
+
+    def test_files_read_by_the_running_api_are_not_skipped(self):
+        dockerfile = (features.REPO / "infrastructure/docker/Dockerfile.api").read_text(encoding="utf-8")
+        copied = re.findall(r"^COPY ((?:scripts|docs)/\S+) \./", dockerfile, re.M)
+        self.assertTrue(copied)
+        for path in copied:
+            if "/hermes-search/package" not in path:
+                self.assertTrue(path.startswith(features.RUNTIME) or f"{path}/".startswith(features.RUNTIME), path)
 
     def test_committed_markdown_is_up_to_date(self):
         markdown = features.REPO / "docs/guides/feature-check-status.md"

@@ -1,6 +1,6 @@
 """run は 1 機能の 1 回ぶん(再生と、自動の 1 かたまり)だけ流して終わる。status は今の様子を出す。
 check は指定の版を時間を決めて点検し、合格=0 / 不合格=1 / 流せなかった=2 で終わる。
-gate は反映の直前の点検。今の本番の版でも落ちる物を除き、新しい不合格=1 / 流せなかった=2 で終わる。"""
+gate は反映の直前の点検。本番の版から変わったファイルで機能を選び、今の本番の版でも落ちる物を除き、新しい不合格=1 / 流せなかった=2 で終わる。"""
 
 from __future__ import annotations
 
@@ -456,11 +456,29 @@ def gate_area(gate_state: Path, own: Path, long_term: Path, repo: Path, sha: str
     return bad, reasons[0] if reasons else None, [line, *new, *unknown]
 
 
+def changed_areas(repo: Path, sha: str, base: str) -> list[str]:
+    """本番の版から変わったファイルで、流す機能を決める。空なら流す物が無い。"""
+    from . import features  # run の写し(~/tools)では使わないので、ここで読む
+
+    changed = git(repo, "diff", "--name-only", "--no-renames", "-z", base, sha).split("\0")
+    git(repo, "checkout", "--quiet", "--detach", sha)
+    try:  # paths は反映する版の物を使う
+        data = json.loads(git(repo, "show", f"{sha}:scripts/operation_sequences/features.json"))
+    except NotRun:
+        data = {"features": []}
+    chosen, unknown = features.choose(changed, data, AREAS, repo)
+    if unknown:
+        print(f"全機能を流す: 機能を決められない変更 {len(unknown)}件({'、'.join(unknown[:3])})", flush=True)
+        return list(AREAS)
+    if chosen:
+        print(f"流す機能: {'、'.join(AREAS[area][0] for area in AREAS if area in chosen)}", flush=True)
+    return [area for area in AREAS if area in chosen]
+
+
 def gate(state: Path, options) -> int:
     """反映する版を点検し、今の本番の版には無い不合格があれば 1。流す clone と記録は state/gate の中。"""
     gate_state = state / "gate"
     started = time.monotonic()
-    areas = [options.area] if options.area else list(AREAS)
     bad, reasons, checked = False, [], 0
     try:
         repo = gate_state / "repo"
@@ -474,6 +492,10 @@ def gate(state: Path, options) -> int:
         base = git(repo, "rev-parse", "--verify", f"{options.base}^{{commit}}").strip()
         folder = gate_state / f"{datetime.now(JST):%Y%m%d-%H%M%S-%f}"
         print(f"反映の直前の点検: 反映する版 {sha[:7]}、本番の版 {base[:7]}、記録 {folder}", flush=True)
+        areas = [options.area] if options.area else changed_areas(repo, sha, base)
+        if not areas:
+            print("判定: 合格(点検は飛ばした。本番の版から変わったのは、試験・文書・点検や反映の道具だけ)")
+            return 0
         present = [area for area in areas if supports_sha(repo, sha, area)]
         for area in areas:
             if area not in present:

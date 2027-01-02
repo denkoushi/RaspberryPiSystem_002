@@ -12,8 +12,8 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 | Metric | Count |
 |--------|------:|
 | Documents | 887 |
-| Total lines | 205672 |
-| Total bytes | 18115964 |
+| Total lines | 205677 |
+| Total bytes | 18117345 |
 | With frontmatter | 383 |
 | With status | 180 |
 | source_of_truth declared | 118 |
