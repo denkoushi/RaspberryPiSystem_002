@@ -10,7 +10,7 @@
  */
 import { defineOperationSequences } from './operation-sequence-harness.js';
 import {
-  REMAINING_PROCESSING, expectedSaved, openScheduleWorld, readSaved, selectKinds,
+  expectedSaved, openScheduleWorld, readSaved, selectKinds,
   type Model, type ScheduleWorld,
 } from './schedule-operation-sequences.world.js';
 
@@ -35,9 +35,8 @@ defineOperationSequences<Model, ScheduleWorld>({
       steps: [['searchSave', [0, 1]], ['searchSave', [1, 2]], ['searchReload', [1]], ['searchSave', [1, 3]], ['resend', [0]]],
     },
     {
-      name: '同じ部品の別の行の処理を消すと、残った行の処理が有効になる',
+      name: '同じ部品の別の行の処理を消すと、同じ部品の全行の処理が消える',
       steps: [['rowType', [0, 0, 1]], ['rowType', [0, 1, 1]], ['rowType', [0, 0, 0]]],
-      known: [REMAINING_PROCESSING],
     },
   ],
 });

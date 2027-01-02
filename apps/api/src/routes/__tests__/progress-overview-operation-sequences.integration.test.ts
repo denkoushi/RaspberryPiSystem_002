@@ -9,7 +9,7 @@
  */
 import { defineOperationSequences } from './operation-sequence-harness.js';
 import {
-  expectedSaved, DUE_TARGET_RACE, SPLIT_PROCESSING, openScheduleWorld, readSaved, selectKinds,
+  expectedSaved, DUE_TARGET_RACE, openScheduleWorld, readSaved, selectKinds,
   type Model, type ScheduleWorld,
 } from './schedule-operation-sequences.world.js';
 
@@ -70,9 +70,8 @@ defineOperationSequences<Model, ScheduleWorld>({
       ],
     },
     {
-      name: '行の処理の解除の途中に処理ごとの納期が入ると、行の一部だけに納期が入る',
+      name: '行の処理の解除の途中に処理ごとの納期が入っても、同じ部品の両方の行に納期が入る',
       steps: [['rowType', [0, 1, 1]], ['splitProcessing', [0]]],
-      known: [SPLIT_PROCESSING],
     },
     {
       name: '処理ごとの納期の保存の途中に処理が解除されると、成功でも行に納期が付かない',

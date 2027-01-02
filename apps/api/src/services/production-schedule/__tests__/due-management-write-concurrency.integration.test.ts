@@ -158,4 +158,22 @@ describe('due management write concurrency', () => {
       expect(new Set(priorities.map((priority) => priority.priorityRank)).size).toBe(priorities.length);
     }
   });
+
+  it('保存済みの部品優先順位を入れ替えて保存できる', async () => {
+    await prisma.productionSchedulePartPriority.deleteMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: LOCATION, fseiban: FSEIBAN }
+    });
+    await upsertProductionSchedulePartPriorities({ ...part, orderedFhincds: [PARTS[0]!, PARTS[1]!, PARTS[2]!] });
+    await upsertProductionSchedulePartPriorities({ ...part, orderedFhincds: [PARTS[2]!, PARTS[0]!, PARTS[1]!] });
+    const priorities = await prisma.productionSchedulePartPriority.findMany({
+      where: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, location: LOCATION, fseiban: FSEIBAN },
+      orderBy: { priorityRank: 'asc' },
+      select: { fhincd: true, priorityRank: true }
+    });
+    expect(priorities).toEqual([
+      { fhincd: PARTS[2]!, priorityRank: 1 },
+      { fhincd: PARTS[0]!, priorityRank: 2 },
+      { fhincd: PARTS[1]!, priorityRank: 3 }
+    ]);
+  });
 });

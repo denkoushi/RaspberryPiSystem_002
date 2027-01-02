@@ -2,7 +2,7 @@ import { boardTarget } from '@raspi-system/shared-types';
 import { recordChanges } from './grinding-planning-board/target-changes.js';
 import type { Prisma } from '@prisma/client';
 import { resolvePieceOverrideBase } from './grinding-planning-board/piece-override-base.js';
-import { deleteEmptyRowNote } from './empty-row-note.js';
+import { deleteEmptyRowNote, JS_TRIM_CHARACTERS } from './empty-row-note.js';
 import { isValidDueDateText } from './due-date-writeback.service.js';
 import { runSessakuPieceOperation, type PieceAuditContext } from './sessaku-pieces/piece-audit.js';
 import type { SessakuPieceSet } from './sessaku-pieces/piece-key.js';
@@ -40,10 +40,24 @@ const isValidProcessingType = async (locationKey: string, processingType: string
   return enabledCodes.has(processingType);
 };
 
+const acquirePartProcessingTypeLockInTransaction = async (
+  tx: Prisma.TransactionClient,
+  fhincd: string
+): Promise<void> => {
+  const lockKey = JSON.stringify(['production-schedule-part-processing-type', PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd]);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+};
+
+const clearRowProcessingTypeInTransaction = async (tx: Prisma.TransactionClient, rowId: string): Promise<void> => {
+  await sharedScheduleFieldsRepository.updateRowNoteFields(rowId, { processingType: null }, tx);
+  await deleteEmptyRowNote(tx, rowId);
+};
+
 export async function upsertProductionSchedulePartProcessingTypeByFhincd(params: {
   fhincd: string;
   processingType: string;
   locationKey: string;
+  includeRowId?: string;
 }): Promise<{ success: true; processingType: string | null }> {
   const { locationKey } = params;
   const fhincd = params.fhincd.trim();
@@ -55,18 +69,50 @@ export async function upsertProductionSchedulePartProcessingTypeByFhincd(params:
     throw new ApiError(400, '無効な処理種別です');
   }
 
-  if (incomingType.length === 0) {
-    await sharedScheduleFieldsRepository.deletePartProcessingType(PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd);
-    return { success: true, processingType: null };
-  }
+  await runDueDateTransaction(async (tx) => {
+    await acquirePartProcessingTypeLockInTransaction(tx, fhincd);
+    if (incomingType.length === 0) {
+      const targetRows = await tx.$queryRaw<Array<{ rowId: string }>>`
+        SELECT "n"."csvDashboardRowId" AS "rowId"
+        FROM "ProductionScheduleRowNote" AS "n"
+        INNER JOIN "CsvDashboardRow" AS "r"
+          ON "r"."id" = "n"."csvDashboardRowId"
+        WHERE "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND "r"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND BTRIM(COALESCE("r"."rowData"->>'FHINCD', ''), ${JS_TRIM_CHARACTERS}) = ${fhincd}
+          AND "n"."processingType" IS NOT NULL
+      `;
+      const rowIds = [
+        ...new Set([
+          ...targetRows.map((row) => row.rowId),
+          ...(params.includeRowId ? [params.includeRowId] : [])
+        ])
+      ].sort();
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
+      await sharedScheduleFieldsRepository.deletePartProcessingType(PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd, tx);
+      for (const rowId of rowIds) {
+        await clearRowProcessingTypeInTransaction(tx, rowId);
+      }
+      return;
+    }
 
-  await sharedScheduleFieldsRepository.upsertPartProcessingType({
-    csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-    fhincd,
-    processingType: incomingType
-  });
+    await sharedScheduleFieldsRepository.upsertPartProcessingType({
+      csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+      fhincd,
+      processingType: incomingType
+    }, tx);
 
-  return { success: true, processingType: incomingType };
+    if (params.includeRowId) {
+      await acquireProductionScheduleParentRowLockInTransaction(tx, params.includeRowId);
+      await sharedScheduleFieldsRepository.upsertRowNote({
+        csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
+        csvDashboardRowId: params.includeRowId,
+        processingType: incomingType
+      }, tx);
+    }
+  }, { isolationLevel: 'ReadCommitted' });
+
+  return { success: true, processingType: incomingType || null };
 }
 
 export type ProductionScheduleCompletionDrive =
@@ -454,7 +500,7 @@ export async function upsertProductionScheduleProcessingType(params: {
     throw new ApiError(404, '対象の行が見つかりません');
   }
 
-  const incomingType = processingType ?? '';
+  const incomingType = (processingType ?? '').trim();
   if (incomingType.length > 0 && !(await isValidProcessingType(locationKey, incomingType))) {
     throw new ApiError(400, '無効な処理種別です');
   }
@@ -463,18 +509,18 @@ export async function upsertProductionScheduleProcessingType(params: {
   const fhincd = String(rowData.FHINCD ?? '').trim();
 
   if (fhincd.length > 0) {
-    await upsertProductionSchedulePartProcessingTypeByFhincd({
+    return upsertProductionSchedulePartProcessingTypeByFhincd({
       fhincd,
       processingType: incomingType,
-      locationKey
+      locationKey,
+      includeRowId: row.id
     });
   }
 
   await runDueDateTransaction(async (tx) => {
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
     if (!incomingType) {
-      await sharedScheduleFieldsRepository.updateRowNoteFields(row.id, { processingType: null }, tx);
-      await deleteEmptyRowNote(tx, row.id);
+      await clearRowProcessingTypeInTransaction(tx, row.id);
     } else {
       await sharedScheduleFieldsRepository.upsertRowNote({
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,

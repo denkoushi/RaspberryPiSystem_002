@@ -10,14 +10,8 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { countKnown, pick, type Kind, type Out, type World } from './operation-sequence-harness.js';
 import { PROCESSING_TYPES } from '../kiosk/production-schedule/shared.js';
 
-/** 部品の処理を消しても、行の側に残った処理が有効になる。 */
-export const REMAINING_PROCESSING = '決まりC[部品の処理を消しても、行に残った古い処理が有効になる]';
-
 /** 行の処理の保存は、部品の処理と行の処理を別々に確定する。 */
 export const SPLIT_PROCESSING = '決まりP2[行の処理の保存が2段階で確定し、間の操作で行の一部だけが書き換わる]';
-
-/** 部品の優先順は1件ずつ書き換えるため、保存済みの順位を入れ替えると順位の重複禁止に当たって 400 になる。 */
-export const PRIORITY_REORDER = '決まりK[部品の優先順を入れ替えて保存すると 400 になり保存できない]';
 
 /** 処理ごとの納期の保存は、対象の行があるかの確認と行への書き込みの間を他の処理種別の保存と直列にしない。 */
 export const DUE_TARGET_RACE = '決まりP4[処理ごとの納期の保存中に処理種別が変わると、成功の返事でも行に納期が付かない]';
@@ -249,20 +243,14 @@ const rowTarget = (world: ScheduleWorld, value: number | undefined) => {
 };
 
 const setPartType = (world: ScheduleWorld, m: Model, fhincd: string, type: string) => {
-  if (type) m.partType[fhincd] = type;
-  else delete m.partType[fhincd];
-};
-const countRemaining = (world: ScheduleWorld, m: Model, fhincd: string, type: string) => {
-  if (!type && rowIndexes(world, (r) => r.fhincd === fhincd).some((i) => m.rows[i]!.type)) countKnown(REMAINING_PROCESSING);
-};
-/** 新しい順に残る部品の順位は残したまま先頭から書き換え、他の部品がまだ持つ順位を書くと全体が失敗する。 */
-const priorityCollides = (saved: string[], next: string[]) => {
-  const ranks = new Map(saved.flatMap((p, i) => (next.includes(p) ? [[p, i + 1] as const] : [])));
-  return next.some((p, i) => {
-    if ([...ranks].some(([other, rank]) => other !== p && rank === i + 1)) return true;
-    ranks.set(p, i + 1);
-    return false;
-  });
+  if (type) {
+    m.partType[fhincd] = type;
+  } else {
+    delete m.partType[fhincd];
+    for (const i of rowIndexes(world, (r) => r.fhincd === fhincd)) {
+      m.rows[i]!.type = null;
+    }
+  }
 };
 const typeAllowed = (m: Model, t: number, type: string) => type === '' || (m.options[t]?.[type] ?? (PROCESSING_TYPES as readonly string[]).includes(type));
 
@@ -303,7 +291,6 @@ export const kinds: Record<string, K> = {
     const note = (m: Model) => {
       if (status === 200) {
         m.rows[row.index]!.type = processingType || null;
-        countRemaining(w, m, w.rows[row.index]!.fhincd, processingType);
       }
       return status;
     };
@@ -466,7 +453,6 @@ export const kinds: Record<string, K> = {
         if (!w.rows.some((r) => r.seiban === s && r.fhincd === fhincd)) return 404;
         if (!typeAllowed(m, t, processingType)) return 400;
         setPartType(w, m, fhincd, processingType);
-        countRemaining(w, m, fhincd, processingType);
         return 200;
       } };
   } },
@@ -491,12 +477,7 @@ export const kinds: Record<string, K> = {
       send: () => w.call(t, 'PUT', `/due-management/seiban/${w.seibans[s]}/part-priorities`, { orderedFhincds }, { 'x-due-management-token': w.token[t]! }),
       apply: (m) => {
         if (orderedFhincds.some((p) => !w.rows.some((r) => r.seiban === s && r.fhincd === p))) return 400;
-        const next = unique(orderedFhincds);
-        if (priorityCollides(m.priorities[`${t}|${s}`] ?? [], next)) {
-          countKnown(PRIORITY_REORDER);
-          return 400;
-        }
-        m.priorities[`${t}|${s}`] = next;
+        m.priorities[`${t}|${s}`] = unique(orderedFhincds);
         return 200;
       } };
   } },
@@ -582,11 +563,11 @@ kinds.splitProcessing = { weight: 0, op: (w) => ({
     return outs.find((o) => o.status !== 200) ?? outs[1]!;
   },
   apply: (m) => {
-    // 直っていないあいだの結果: 行1だけに納期が入り、行0には入らないまま、行1の処理は消える。
+    // 部品と行の処理解除が1トランザクションになったため、処理ごとの納期が先に適用された結果（両方の行に納期が入る）と一致する。
     delete m.partType[w.fhincds[0]!];
     m.typeDue['0|塗装'] = '2027-02-01';
+    m.rows[0] = { ...m.rows[0]!, type: null, due: '2027-02-01' };
     m.rows[1] = { ...m.rows[1]!, type: null, due: '2027-02-01' };
-    countKnown(SPLIT_PROCESSING);
     return 200;
   },
 }) };
