@@ -30,24 +30,22 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 ## 使い方
 
 1. **長期の総点検**: `run`。timer で繰り返し、20機能の `main` を順番に流し続ける。
-2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
+2. **版を指定した点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
 3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が20機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)、`measuring-instrument`(計測機器の持出・点検記録)、`rigging`(吊具の持出・集計)、`mobile-placement`(配膳)、`stocktake`(棚卸)、`item-inventory`(在庫)、`jig-placement`(パレット配置)、`pallet-tracking`(パレット追跡)、`assembly`(組立)、`manual-order`(順位ボード・手動順番)、`part-measurement`(部品測定)、`torque-wrench`(トルクレンチ)、`procedure-board`(手順づくり)、`tag-desk`(タグ管理)、`machines`(加工機・未点検加工機)、`machine-signal`(設備稼働)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/`・`measuring-instrument/`・`rigging/`・`mobile-placement/`・`stocktake/`・`item-inventory/`・`jig-placement/`・`pallet-tracking/`・`assembly/`・`manual-order/`・`part-measurement/`・`torque-wrench/`・`procedure-board/`・`tag-desk/`・`machines/`・`machine-signal/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
-## 反映の直前の点検(gate)
+## 2つの版の比較(gate)
 
-`python3 -m scripts.operation_sequences.cli gate --ref <反映するSHA> --base <今の本番のSHA> --minutes 8`
+手で使う道具。反映の条件には入れない(2027-01-02 ユーザーの決定)。反映の条件は CI の合格、レビューの重要な指摘0件、検証場の3本の合格。
 
-- 流す機能は、本番の版から反映する版までに変わったファイルで決める。時間は流す機能で分け合う。`--area` を付けると、変わったファイルを見ずにその機能だけを流す。
-  - 試験、文書、点検や反映の道具(`docs/`、`.cursor/`、`.claude/`、`.agent/`、`.github/`、`scripts/`、`e2e/`、`*.md`、試験ファイル)だけなら点検を飛ばし、理由を1行出して終了コード0。ただし API が動く時に読む物(`features.py` の `RUNTIME`)は飛ばさない。
-  - `features.json` の `paths`(反映する版の物)に当たる変更は、その機能だけを流す。
-  - それ以外(共通の部品、DB の形、共有型、依存の定義、知らない場所など)が1件でもあれば、全機能を流し、決め手のファイルを数件出す。`paths` の物を他の場所が import していた時も同じ。
-- 版は push 済みの物だけ。反映する版に試験が無い機能は飛ばす(全部飛ぶと「流せなかった」)。
-- 各機能は、長期の台帳の手順を反映する版で流し直してから、ランダムに流す。落ちた手順は、本番の版のコードの上で、反映する版の試験と補助ファイルを使って流し直す。
+`python3 -m scripts.operation_sequences.cli gate --ref <調べる版のSHA> --base <比べる版のSHA> --minutes 8`
+
+- 点検できる機能を順に流す(`--area` を付けるとその機能だけ)。時間は機能に分け合う。版は push 済みの物だけ。調べる版に試験が無い機能は飛ばす(全部飛ぶと「流せなかった」)。
+- 各機能は、長期の台帳の手順を調べる版で流し直してから、ランダムに流す。落ちた手順は、比べる版のコードの上で、調べる版の試験と補助ファイルを使って流し直す。
 - gate は台帳と違い、ランダムで落ちた手順を操作の種類ではまとめない(決まりと手順が完全に同じ物だけを1件にする)。
 - 本番の版でも同じ決まりで落ちる物は「前からの不具合」として表示するだけ。本番の版では通る(または別の決まりで落ちる)物と、行に出ない試験の失敗は不合格。本番の版で流せず比べられない物は「流せなかった」。
-- 終了コードは合格=0、不合格=1、流せなかった=2。1と2は反映を止める。
+- 終了コードは合格=0、不合格=1、流せなかった=2。
 - 長期の台帳と記録は読むだけ。流す clone と記録は、状態の置き場の `gate/`(回ごとに別のフォルダ)。
 - DB の表と Prisma の client は、流す版(本番の版を流し直す時は本番の版)の schema と migration から作られる。本番に無い列を試験の準備が使うと「比べられない」になる。
 - 本番の版の `pnpm-lock.yaml` が古く、検査の列に部品の控えが無いと、用意に失敗することがある(2026-12-26 の版で、約25分待った後に「部品を用意できません」)。その時も「比べられない」になる。部品の用意に1かたまりの時間切れ(15分)より長くかかる時も同じ。
@@ -57,7 +55,6 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 `python3 -m scripts.operation_sequences.cli features` で、機能ごとに「総当たり点検あり」「台本のみ」「点検なし」を出す(`--markdown docs/guides/feature-check-status.md` で [一覧](./feature-check-status.md) を作り直す)。
 機能の一覧は `scripts/operation_sequences/features.json`。画面の経路・API の登録関数・e2e・台本を足したら割り当てる。漏れや実在しない物があると終了コード1。
-`paths` には、その機能だけが使う場所を載せる(gate がどの機能を流すかを決める。`/` で終わる物はフォルダ)。他の機能、共通の部品、他の機能の試験が使う物を載せると終了コード1。迷ったら載せない(全機能になる)。
 
 ## 動き
 

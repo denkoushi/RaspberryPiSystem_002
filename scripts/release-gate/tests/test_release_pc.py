@@ -27,7 +27,6 @@ gate, call, release = load('verify_gate'), load('release_call'), load('release')
 SHA = 'a' * 40
 REQUEST = json.dumps({'schemaVersion': 1, 'sha': SHA}).encode()
 RUN = '20270102-000000-abcdef'
-RUNNING = 'b' * 40
 
 
 def quiet(function, *args, **kwargs):
@@ -154,22 +153,19 @@ class ReleaseCallTest(Base):
 
 class ReleaseClientTest(Base):
     def test_ssh_forms_and_wait(self):
-        with mock.patch.object(release.subprocess, 'run') as run:
-            run.return_value.returncode = 3
-            self.assertEqual(release.main(['verify', SHA]), 3)
-        self.assertEqual(run.call_args.args[0], [*release.SSH, 'pi5-verify'])
-        self.assertEqual(json.loads(run.call_args.kwargs['input']), {'schemaVersion': 1, 'sha': SHA})
-        # gate を通らずに始める指定は無い。
-        with mock.patch.object(release.subprocess, 'run') as run, self.assertRaises(SystemExit):
-            quiet(release.main, ['start', SHA])
-        run.assert_not_called()
+        for action, alias in (('verify', 'pi5-verify'), ('start', 'pi5-release')):
+            with mock.patch.object(release.subprocess, 'run') as run:
+                run.return_value.returncode = 3
+                self.assertEqual(release.main([action, SHA]), 3)
+            self.assertEqual(run.call_args.args[0], [*release.SSH, alias])
+            self.assertEqual(json.loads(run.call_args.kwargs['input']), {'schemaVersion': 1, 'sha': SHA})
         status, hold = self.tmp / 'status.json', self.tmp / 'hold.json'
         run_id = '20270102-000000-abcdef'
 
         def write(state):
             status.write_text(json.dumps({
                 'ok': True, 'readAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                'status': {'imageSha': RUNNING, 'deploying': False, 'health': 'ok',
+                'status': {'imageSha': SHA, 'deploying': False, 'health': 'ok',
                            'lastRetainedRun': {'runId': run_id, 'state': state}}}))
 
         def held():
@@ -192,68 +188,17 @@ class ReleaseClientTest(Base):
                 ([(0, b''), (2, b'{"schemaVersion":1,"error":"internal_error"}')], 2, True)):
             write('succeeded')
             release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
-            results = [mock.Mock(returncode=rc, stdout=out) for rc, out in [(0, b''), *replies]]
-            with mock.patch.object(release.subprocess, 'run', side_effect=results) as run:
+            results = [mock.Mock(returncode=rc, stdout=out) for rc, out in replies]
+            with mock.patch.object(release.subprocess, 'run', side_effect=results):
                 self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], code)
-            self.assertEqual(run.call_args_list[0].args[0], [*release.GATE, '--ref', SHA, '--base', RUNNING])
-            self.assertEqual(run.call_args_list[0].kwargs, {'cwd': release.ROOT})
             self.assertEqual(held(), still_held)
-        # gate が合格でなければ、検証場にも Pi5 にも進まず、印は外す。
-        for gate_code, code in ((1, 1), (2, 2), (143, 2)):
-            release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
-            with mock.patch.object(release.subprocess, 'run', return_value=mock.Mock(returncode=gate_code)) as run:
-                self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], code)
-            run.assert_called_once()
-            self.assertFalse(held())
-        # 今の本番の版が分からなければ、gate も流さない。
-        fresh = json.loads(status.read_text())
-        for broken in ({**fresh, 'ok': False}, {**fresh, 'readAt': '2027-01-01T00:00:00Z'}, {**fresh, 'readAt': '2999-01-01T00:00:00Z'},
-                       {**fresh, 'status': {**fresh['status'], 'imageSha': 'main'}},
-                       {**fresh, 'status': {**fresh['status'], 'deploying': True}}):
-            status.write_text(json.dumps(broken))
-            with mock.patch.object(release.subprocess, 'run') as run:
-                self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
-            run.assert_not_called()
-            self.assertFalse(held())
-        # gate の後で本番の版が変わるか Mac の印が付いたら、始めない。
-        def changed():
-            document = json.loads(status.read_text())
-            document['status']['imageSha'] = 'c' * 40
-            status.write_text(json.dumps(document))
-
-        def mac_holds(held):
-            release.merge_hold.write(hold, held, datetime.now(timezone.utc))
-
-        def held_and_cleared():
-            mac_holds(True)
-            mac_holds(False)
-
-        for change in (changed, lambda: mac_holds(True), held_and_cleared):
-            write('succeeded')
-            hold.unlink(missing_ok=True)
-            release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
-
-            def during_verify(argv, **kwargs):
-                if argv[-1] == 'pi5-verify':
-                    change()
-                return mock.Mock(returncode=0, stdout=b'')
-
-            with mock.patch.object(release.subprocess, 'run', side_effect=during_verify) as run:
-                self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
-            self.assertEqual(run.call_count, 2)
-            self.assertFalse(held())
-        release.merge_hold.write(hold, False, datetime.now(timezone.utc))
-        write('succeeded')
-        release.merge_hold.write(release.merge_hold.run_path(hold), True, datetime.now(timezone.utc))
         with mock.patch.object(release.subprocess, 'run') as run:
             self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
             run.assert_not_called()
         # run の途中で Mac が付けた印は、run が終わっても残る。
         release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
 
-        def verify_fails(argv, **kwargs):
-            if argv[-1] != 'pi5-verify':
-                return mock.Mock(returncode=0, stdout=b'')
+        def verify_fails(*args, **kwargs):
             release.merge_hold.write(hold, True, datetime.now(timezone.utc))
             return mock.Mock(returncode=1, stdout=b'')
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run by agent: release.py run|verify <sha>, or wait <sha> --run-id <id>.
+"""Run by agent: release.py run|verify|start <sha>, or wait <sha> --run-id <id>.
 
-run: holds PC merges, then the operation gate, verify, start and wait.
-0 deployed, 1 new failures in the gate, failed or unfinished, 2 refused or the gate could not run.
+run: holds PC merges, then verify, start and wait. 0 deployed, 1 failed or unfinished, 2 refused.
 
-verify: 0 passed, 1 failed, 2 refused, 3 busy, 255 unreachable. wait: 0 deployed, 1 failed or not within the limit.
+verify: 0 passed, 1 failed, 2 refused, 3 busy, 255 unreachable.
+start: 0 started, 2 refused, 255 unreachable. wait: 0 deployed, 1 failed or not within the limit.
 """
 from __future__ import annotations
 
@@ -15,19 +15,18 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 # ファイルの場所を指定して読み込む試験でも、隣の部品を import できるようにする。
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import merge_hold
-from merge_pr import CLOCK_SLACK, ROOT, STATUS_PATH, read_before_clear
+from merge_pr import STATUS_PATH
 
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
 ALIASES = {"verify": "pi5-verify", "start": "pi5-release"}
-GATE = (sys.executable, "-m", "scripts.operation_sequences.cli", "gate", "--minutes", "8")
 # 始まっていないと分かる理由。ほかの返事(届かない、内部の失敗など)では印を残す。
 NOT_STARTED = frozenset((
     "bad_config", "busy", "checkout_failed", "checks_not_passed", "checks_unreadable", "command_not_allowed",
@@ -42,53 +41,15 @@ def sha_argument(value: str) -> str:
     return value
 
 
-def fresh_status(path: Path) -> tuple[dict[str, object], datetime]:
-    """The Pi5 status and its readAt from a successful read within 5 minutes; raises if there is none."""
-    document = json.loads(path.read_text())
-    read_at = merge_hold.parse_time(document["readAt"])
-    age = datetime.now(timezone.utc) - read_at
-    if document["ok"] is not True or not -CLOCK_SLACK <= age < timedelta(seconds=300):
-        raise ValueError("status is stale or unread")
-    return document["status"], read_at
-
-
-def current_image(path: Path) -> tuple[str | None, datetime | None]:
-    """The image SHA production runs now and when that was read; (None, None) if unknown or deploying."""
-    try:
-        status, read_at = fresh_status(path)
-        if status["deploying"] is False:
-            return sha_argument(status["imageSha"]), read_at
-    except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
-        pass
-    return None, None
-
-
-def unchanged(status: Path, base: str, hold: Path) -> bool:
-    """True if base still runs and the Mac neither holds nor ended a hold after the status was read."""
-    mac = merge_hold.read(hold)
-    image, read_at = current_image(status)
-    return image == base and not (mac and (mac["held"] or read_before_clear(mac, read_at)))
-
-
-def gate(status: Path, sha: str, base: str | None) -> int:
-    """0 only if sha has no failure that the running version lacks. There is no way to skip this."""
-    if base is None:
-        print(f"stopped before deploying: running version unknown, stale or being deployed ({status})", file=sys.stderr)
-        return 2
-    code = subprocess.run([*GATE, "--ref", sha, "--base", base], cwd=ROOT).returncode
-    if code == 0:
-        return 0
-    reason = "new failures" if code == 1 else "could not run"
-    print(f"stopped before deploying: operation gate {reason} (exit {code})", file=sys.stderr)
-    return 1 if code == 1 else 2
-
-
 def finished(path: Path, run_id: str) -> tuple[str, object] | None:
     """("succeeded"|"failed", running image SHA) once the started run is over, else None."""
     try:
-        status = fresh_status(path)[0]
+        document = json.loads(path.read_text())
+        read_at = merge_hold.parse_time(document["readAt"])
+        status = document["status"]
         last = status["lastRetainedRun"]
-        if last["runId"] != run_id or status["deploying"] is not False:
+        if (document["ok"] is not True or (datetime.now(timezone.utc) - read_at).total_seconds() >= 300
+                or last["runId"] != run_id or status["deploying"] is not False):
             return None
         if last["state"] == "failed":
             return "failed", status["imageSha"]
@@ -130,17 +91,9 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         merge_hold.write(own, True, datetime.now(timezone.utc))
     keep = False
     try:
-        base = current_image(status)[0]
-        code = gate(status, sha, base)
-        if code != 0:
-            return code
         code = ask(ssh, "verify", sha).returncode
         if code != 0:
             return code
-        # gate と検証場の間に Mac が反映を始めたら、比べた相手が本番ではなくなる。
-        if not unchanged(status, base, hold):
-            print("stopped before deploying: production changed or is held since the gate", file=sys.stderr)
-            return 2
         keep = True  # ここから先は、始まったかどうか分からない間は印を残す。
         started = ask(ssh, "start", sha, stdout=subprocess.PIPE)
         print(started.stdout.decode("utf-8", "replace").strip())
@@ -165,9 +118,9 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
 def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS_PATH, interval: float = 30,
          hold: Path | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("action", choices=("run", "verify", "wait"))
+    parser.add_argument("action", choices=("run", "verify", "start", "wait"))
     parser.add_argument("sha", type=sha_argument)
-    parser.add_argument("--run-id", help="wait only: the runId that run printed")
+    parser.add_argument("--run-id", help="wait only: the runId that start returned")
     parser.add_argument("--timeout", type=float, default=3600, help="run and wait, seconds")
     args = parser.parse_args(argv)
     if args.action == "run":

@@ -98,11 +98,6 @@ def check_results(run: Runner, sha: str, documents_only: bool) -> list[str]:
     return reasons
 
 
-def read_before_clear(hold: dict[str, object], read_at: datetime) -> bool:
-    """True if a status read at read_at cannot show what happened under a hold that has ended."""
-    return read_at <= hold["clearedAt"] + HOLD_SETTLE
-
-
 def pi5_reasons(status_path: Path, hold_path: Path, now: datetime) -> tuple[list[str], str | None]:
     """Conditions on the Pi5 status and the release hold; also returns the production SHA."""
     reasons: list[str] = []
@@ -127,7 +122,7 @@ def pi5_reasons(status_path: Path, hold_path: Path, now: datetime) -> tuple[list
         hold = merge_hold.read(path)
         if hold and hold["held"]:
             reasons.append(label + merge_hold.describe(hold, now))
-        elif hold and read_at and read_before_clear(hold, read_at):
+        elif hold and read_at and read_at <= hold["clearedAt"] + HOLD_SETTLE:
             reasons.append(label + "Pi5 の状態が、反映の準備中の印を外した時刻より後でない")
     return reasons, image_sha
 

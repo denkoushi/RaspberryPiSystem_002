@@ -15,17 +15,17 @@
     ]
   },
   "summary": {
-    "documentCount": 889,
-    "totalLines": 205965,
-    "totalBytes": 18141452,
-    "withFrontmatter": 385,
-    "withStatus": 182,
-    "sourceOfTruthDeclared": 120,
+    "documentCount": 887,
+    "totalLines": 205691,
+    "totalBytes": 18118346,
+    "withFrontmatter": 383,
+    "withStatus": 180,
+    "sourceOfTruthDeclared": 118,
     "execPlanReferences": 57,
     "questionMarkCorruptionDocuments": 2,
     "replacementCharacterDocuments": 1,
     "longLineDocuments": 54,
-    "localLinkCount": 6148,
+    "localLinkCount": 6139,
     "brokenLocalLinkCount": 60,
     "documentsOver1000Lines": 29,
     "documentsOver3000Lines": 6,
@@ -22294,18 +22294,13 @@
     },
     {
       "path": "docs/guides/deployment.md",
-      "lineCount": 403,
-      "byteSize": 57072,
+      "lineCount": 385,
+      "byteSize": 55258,
       "hasFrontmatter": true,
       "title": "標準デプロイ手順",
       "status": "active",
       "source_of_truth": null,
       "localLinks": [
-        {
-          "href": "operation-sequence-check.md#反映の直前の点検gate",
-          "targetPath": "docs/guides/operation-sequence-check.md",
-          "exists": true
-        },
         {
           "href": "pc-verification-site.md",
           "targetPath": "docs/guides/pc-verification-site.md",
@@ -22342,7 +22337,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 271,
+      "inboundCount": 268,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -23357,8 +23352,8 @@
     },
     {
       "path": "docs/guides/operation-sequence-check.md",
-      "lineCount": 108,
-      "byteSize": 29382,
+      "lineCount": 105,
+      "byteSize": 28435,
       "hasFrontmatter": false,
       "title": "操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働)",
       "status": null,
@@ -23370,7 +23365,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 5,
+      "inboundCount": 1,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [
@@ -36073,8 +36068,8 @@
     },
     {
       "path": "docs/plans/all-feature-check-execplan.md",
-      "lineCount": 120,
-      "byteSize": 11703,
+      "lineCount": 121,
+      "byteSize": 11947,
       "hasFrontmatter": false,
       "title": "全機能総点検の仕組み(ExecPlan)",
       "status": null,
@@ -40075,7 +40070,7 @@
     {
       "path": "docs/plans/mac-less-release-approval-execplan.md",
       "lineCount": 360,
-      "byteSize": 35604,
+      "byteSize": 35623,
       "hasFrontmatter": false,
       "title": "Mac を閉じたまま、画面の承認で本番へ反映できるようにする",
       "status": null,
@@ -44620,18 +44615,13 @@
     },
     {
       "path": "docs/runbooks/pc-merge-gate.md",
-      "lineCount": 80,
-      "byteSize": 8632,
+      "lineCount": 79,
+      "byteSize": 8405,
       "hasFrontmatter": false,
       "title": "自宅の PC からアプリの PR をマージする道具",
       "status": null,
       "source_of_truth": null,
       "localLinks": [
-        {
-          "href": "../guides/deployment.md",
-          "targetPath": "docs/guides/deployment.md",
-          "exists": true
-        },
         {
           "href": "../plans/mac-less-release-approval-execplan.md",
           "targetPath": "docs/plans/mac-less-release-approval-execplan.md",
@@ -44648,7 +44638,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 4,
+      "inboundCount": 2,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -44677,8 +44667,8 @@
     },
     {
       "path": "docs/runbooks/pc-release.md",
-      "lineCount": 126,
-      "byteSize": 9709,
+      "lineCount": 125,
+      "byteSize": 8746,
       "hasFrontmatter": true,
       "title": "自宅の PC から業務用 Pi5 へ反映する",
       "status": "active",
@@ -44687,73 +44677,6 @@
         {
           "href": "../guides/deployment.md",
           "targetPath": "docs/guides/deployment.md",
-          "exists": true
-        },
-        {
-          "href": "../guides/operation-sequence-check.md#反映の直前の点検gate",
-          "targetPath": "docs/guides/operation-sequence-check.md",
-          "exists": true
-        },
-        {
-          "href": "./pc-merge-gate.md",
-          "targetPath": "docs/runbooks/pc-merge-gate.md",
-          "exists": true
-        }
-      ],
-      "inboundCount": 3,
-      "hasQuestionMarkCorruption": false,
-      "replacementCharacterCount": 0,
-      "longLines": [],
-      "referencesExecPlan": false
-    },
-    {
-      "path": "docs/runbooks/pc-release.md",
-      "lineCount": 126,
-      "byteSize": 9709,
-      "hasFrontmatter": true,
-      "title": "自宅の PC から業務用 Pi5 へ反映する",
-      "status": "active",
-      "source_of_truth": "docs/runbooks/pc-release.md",
-      "localLinks": [
-        {
-          "href": "../guides/deployment.md",
-          "targetPath": "docs/guides/deployment.md",
-          "exists": true
-        },
-        {
-          "href": "../guides/operation-sequence-check.md#反映の直前の点検gate",
-          "targetPath": "docs/guides/operation-sequence-check.md",
-          "exists": true
-        },
-        {
-          "href": "./pc-merge-gate.md",
-          "targetPath": "docs/runbooks/pc-merge-gate.md",
-          "exists": true
-        }
-      ],
-      "inboundCount": 3,
-      "hasQuestionMarkCorruption": false,
-      "replacementCharacterCount": 0,
-      "longLines": [],
-      "referencesExecPlan": false
-    },
-    {
-      "path": "docs/runbooks/pc-release.md",
-      "lineCount": 126,
-      "byteSize": 9709,
-      "hasFrontmatter": true,
-      "title": "自宅の PC から業務用 Pi5 へ反映する",
-      "status": "active",
-      "source_of_truth": "docs/runbooks/pc-release.md",
-      "localLinks": [
-        {
-          "href": "../guides/deployment.md",
-          "targetPath": "docs/guides/deployment.md",
-          "exists": true
-        },
-        {
-          "href": "../guides/operation-sequence-check.md#反映の直前の点検gate",
-          "targetPath": "docs/guides/operation-sequence-check.md",
           "exists": true
         },
         {
