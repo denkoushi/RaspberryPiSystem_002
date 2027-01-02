@@ -1,6 +1,6 @@
-import { databaseNameFromSource } from './backup-database-source.js';
 import { BackupHistoryService } from './backup-history.service.js';
 import { matchesBackupSource } from './backup-source-match.js';
+import { findBackupTargetConfig } from './backup-target-config.js';
 import { BackupTargetFactory } from './backup-target-factory.js';
 import type { BackupConfig } from './backup-config.js';
 import type { BackupKind, BackupResult } from './backup-types.js';
@@ -29,11 +29,7 @@ export async function selectOwnBackups(params: {
   /** 設定上の書き方が違っても同じ対象を指すものは、同じ持ち主にする */
   const identity = (source: string): string => {
     if (targetKind === 'database') {
-      const name = databaseNameFromSource(source);
-      const configured =
-        targets.find((t) => t.kind === 'database' && t.source === source) ??
-        targets.find((t) => t.kind === 'database' && !!name && databaseNameFromSource(t.source) === name);
-      return configured?.source ?? source;
+      return findBackupTargetConfig({ ...config, targets }, 'database', source)?.source ?? source;
     }
     if (targetKind === 'file') {
       return BackupTargetFactory.convertHostPathToContainerPath(source, config.pathMappings);

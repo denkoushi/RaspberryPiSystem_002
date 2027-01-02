@@ -5,7 +5,7 @@ import type { BackupTarget } from './backup-target.interface.js';
 import type { BackupKind } from './backup-types.js';
 import { BackupService } from './backup.service.js';
 import { BackupHistoryService } from './backup-history.service.js';
-import { databaseNameFromSource } from './backup-database-source.js';
+import { findBackupTargetConfig } from './backup-target-config.js';
 import { StorageProviderFactory } from './storage-provider-factory.js';
 import { recoverAndRetryBackupOnInsufficientSpace } from './backup-space-recovery.service.js';
 
@@ -58,24 +58,6 @@ export function resolveBackupProviders(params: {
   }
 
   return providers;
-}
-
-export function findBackupTargetConfig(
-  config: BackupConfig,
-  kind: BackupKind,
-  source: string
-): BackupConfig['targets'][number] | undefined {
-  const exact = config.targets.find((t) => t.kind === kind && t.source === source);
-  if (exact) return exact;
-
-  if (kind !== 'database') return undefined;
-
-  const sourceDbName = databaseNameFromSource(source);
-  if (!sourceDbName) return undefined;
-
-  return config.targets.find(
-    (t) => t.kind === 'database' && databaseNameFromSource(t.source) === sourceDbName
-  );
 }
 
 export async function executeBackupAcrossProviders(
@@ -182,3 +164,6 @@ export async function executeBackupAcrossProviders(
 
   return { results };
 }
+
+// 呼び出し側はこのモジュールから使う。
+export { findBackupTargetConfig };

@@ -5,7 +5,6 @@ vi.mock('../../lib/auth.js', () => ({ authorizeRoles: () => async (request: { us
 vi.mock('../../services/csv-dashboard/index.js', () => ({ CsvDashboardService: class { create = mocks.create; update = mocks.update; findById = mocks.findById; } }));
 import { registerCsvDashboardRoutes } from './index.js';
 const id = '340ec33a-23f9-432e-bac4-df392e366051';
-const updateDefaults = { dedupKeyColumns: [], displayPeriodDays: 1, ingestMode: 'APPEND', templateType: 'TABLE' };
 beforeEach(() => { vi.clearAllMocks(); mocks.role = 'MANAGER'; mocks.findById.mockResolvedValue({ gmailSubjectPattern: 'saved' }); mocks.create.mockResolvedValue({ id }); mocks.update.mockResolvedValue({ id }); });
 async function inject(method: 'POST' | 'PUT', payload: unknown) {
   const app = Fastify();
@@ -17,7 +16,7 @@ const createBody = { name: 'board', columnDefinitions: [{ internalName: 'col', d
 describe('subject pattern route permissions', () => {
   it('allows MANAGER to save other fields and unchanged patterns without rewriting the protected field', async () => {
     expect((await inject('PUT', { name: 'new name', gmailSubjectPattern: 'saved' })).statusCode).toBe(200);
-    expect(mocks.update).toHaveBeenCalledWith(id, { ...updateDefaults, name: 'new name', gmailSubjectPattern: undefined });
+    expect(mocks.update).toHaveBeenCalledWith(id, { name: 'new name', gmailSubjectPattern: undefined });
   });
   it('rejects changed MANAGER patterns before writing', async () => {
     expect((await inject('PUT', { gmailSubjectPattern: 'changed' })).statusCode).toBe(403);
@@ -32,6 +31,6 @@ describe('subject pattern route permissions', () => {
   it('allows ADMIN to change a pattern', async () => {
     mocks.role = 'ADMIN';
     expect((await inject('PUT', { gmailSubjectPattern: 'changed' })).statusCode).toBe(200);
-    expect(mocks.update).toHaveBeenCalledWith(id, { ...updateDefaults, gmailSubjectPattern: 'changed' });
+    expect(mocks.update).toHaveBeenCalledWith(id, { gmailSubjectPattern: 'changed' });
   });
 });
