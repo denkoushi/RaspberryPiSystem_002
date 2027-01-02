@@ -1,7 +1,8 @@
 import type { BackupTarget } from './backup-target.interface.js';
 import type { BackupResult, BackupOptions } from './backup-types.js';
 import { logger } from '../../lib/logger.js';
-import { matchesBackupSource } from './backup-source-match.js';
+import { selectOwnBackups } from './backup-ownership.js';
+import type { BackupConfig } from './backup-config.js';
 import { BackupHistoryService } from './backup-history.service.js';
 import { BackupService } from './backup.service.js';
 
@@ -15,12 +16,16 @@ export function isDropboxInsufficientSpaceErrorMessage(message?: string): boolea
 
 export async function recoverAndRetryBackupOnInsufficientSpace(params: {
   backupService: BackupService;
+  config: BackupConfig;
+  targetSource: string;
   target: BackupTarget;
   backupOptions?: BackupOptions;
   errorMessage?: string;
 }): Promise<{ recovered: boolean; result?: BackupResult; deletedPaths: string[] }> {
   const {
     backupService,
+    config,
+    targetSource,
     target,
     backupOptions,
     errorMessage
@@ -35,9 +40,14 @@ export async function recoverAndRetryBackupOnInsufficientSpace(params: {
   const prefix = targetKind;
 
   const backups = await backupService.listBackups({ prefix });
-  const targetBackups = backups
-    .filter((entry) => !!entry.path && matchesBackupSource(entry.path, sourceForFilter, targetKind))
-    .sort((a, b) => {
+  const ownBackups = await selectOwnBackups({
+    config,
+    targetKind,
+    targetSource,
+    sourceName: sourceForFilter,
+    backups
+  });
+  const targetBackups = ownBackups.sort((a, b) => {
       const aTs = (a.modifiedAt ?? a.timestamp).getTime();
       const bTs = (b.modifiedAt ?? b.timestamp).getTime();
       return aTs - bTs;

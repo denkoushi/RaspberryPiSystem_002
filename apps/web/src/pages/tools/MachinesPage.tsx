@@ -36,6 +36,7 @@ export function MachinesPage() {
   const confirm = useConfirm();
   const [form, setForm] = useState(initialForm);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [openedForm, setOpenedForm] = useState(initialForm);
 
   const [addingId, setAddingId] = useState<string | null>(null);
   const [tagUid, setTagUid] = useState('');
@@ -60,6 +61,8 @@ export function MachinesPage() {
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
+    // 編集で空にした欄は '' を送って消す。開いた時から空の欄は送らない（ほかの端末の入力を消さない）。
+    const edited = (key: keyof typeof initialForm) => form[key] || (openedForm[key] ? '' : undefined);
     try {
       if (editingId) {
         await update.mutateAsync({
@@ -67,13 +70,13 @@ export function MachinesPage() {
           payload: {
             name: form.name,
             resourceCd: form.resourceCd || null,
-            shortName: form.shortName || undefined,
-            classification: form.classification || undefined,
-            operatingStatus: form.operatingStatus || undefined,
-            ncManual: form.ncManual || undefined,
-            maker: form.maker || undefined,
-            processClassification: form.processClassification || undefined,
-            coolant: form.coolant || undefined
+            shortName: edited('shortName'),
+            classification: edited('classification'),
+            operatingStatus: edited('operatingStatus'),
+            ncManual: edited('ncManual'),
+            maker: edited('maker'),
+            processClassification: edited('processClassification'),
+            coolant: edited('coolant')
           }
         });
       } else {
@@ -100,7 +103,7 @@ export function MachinesPage() {
 
   const startEdit = (machine: Machine) => {
     setEditingId(machine.id);
-    setForm({
+    const opened = {
       equipmentManagementNumber: machine.equipmentManagementNumber,
       name: machine.name,
       resourceCd: machine.resourceCd ?? '',
@@ -111,7 +114,9 @@ export function MachinesPage() {
       maker: machine.maker ?? '',
       processClassification: machine.processClassification ?? '',
       coolant: machine.coolant ?? ''
-    });
+    };
+    setForm(opened);
+    setOpenedForm(opened);
   };
 
   const handleDelete = async (id: string) => {

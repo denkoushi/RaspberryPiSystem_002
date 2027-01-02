@@ -48,7 +48,6 @@ const isDefect = (error: unknown, steps: Step[]) =>
 
 /** 見つけた不具合・注意点。落とさずに数える。 */
 const COUNT_ONLY = {
-  C: '決まりC[編集で欄を空にして保存しても、前の値が残る]',
   S: '決まりS[開いたままの入力欄の保存で、ほかの端末の変更が戻る]',
 } as const;
 
@@ -226,7 +225,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const payload = {
         name: form.name,
         resourceCd: form.resourceCd || null,
-        ...Object.fromEntries(TEXT_FIELDS.map((f) => [f, form[f] || undefined])),
+        // 画面（MachinesPage）は、編集で空にした欄を ''、開いた時から空の欄を未指定にする。
+        ...Object.fromEntries(TEXT_FIELDS.map((f) => [f, form[f] || (id && opened[f] ? '' : undefined)])),
       };
       const current = id ? this.machines.get(id) : undefined;
       const duplicate = !id && [...this.machines.values()].some((m) => m.equipmentManagementNumber === form.equipmentManagementNumber);
@@ -237,9 +237,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       stats.saves += 1;
       if (current) {
         const next: Entry = { ...current, name: form.name, resourceCd: form.resourceCd || null };
-        for (const f of TEXT_FIELDS) if (form[f]) next[f] = form[f];
-        const ignored = TEXT_FIELDS.filter((f) => !form[f] && opened[f] && current[f]);
-        if (ignored.length) this.known('C', `${id}|${ignored.join()}`);
+        for (const f of TEXT_FIELDS) {
+          if (form[f]) next[f] = form[f];
+          else if (opened[f]) next[f] = null;
+        }
         const stale = (['name', 'resourceCd', ...TEXT_FIELDS] as const).filter((f) => form[f] === opened[f] && next[f] !== current[f]);
         if (stale.length) this.known('S', `${id}|${stale.join()}`);
         this.machines.set(id!, next);
@@ -459,10 +460,9 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       ],
     },
     {
-      name: '編集で略称を空にして保存しても、前の略称が残る',
+      name: '編集で略称を空にして保存すると、略称が消える',
       stage: 0,
       steps: [['edit', [0, 0]], ['type', [0, 1, 0]], ['submit', [0]], ['reload', [0]]],
-      known: ['C'],
     },
     {
       name: '開いたままの入力欄を保存すると、ほかの端末の変更が戻る',

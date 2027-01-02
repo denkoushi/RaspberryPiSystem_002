@@ -32,24 +32,34 @@ const cardGridTemplateConfigSchema = z.object({
 // テンプレート設定のユニオン
 const templateConfigSchema = z.union([tableTemplateConfigSchema, cardGridTemplateConfigSchema]);
 
-// CSVダッシュボード作成スキーマ
-export const csvDashboardCreateSchema = z.object({
+// 作成と更新で共通の項目（既定値は作成だけに付ける）
+const csvDashboardFields = z.object({
   name: z.string().min(1),
   description: z.string().optional().nullable(),
   columnDefinitions: z.array(columnDefinitionSchema).min(1),
   dateColumnName: z.string().optional().nullable(),
-  displayPeriodDays: z.number().int().positive().default(1),
+  displayPeriodDays: z.number().int().positive(),
   emptyMessage: z.string().optional().nullable(),
-  ingestMode: z.enum(['APPEND', 'DEDUP']).default('APPEND'),
-  dedupKeyColumns: z.array(z.string().min(1)).default([]),
+  ingestMode: z.enum(['APPEND', 'DEDUP']),
+  dedupKeyColumns: z.array(z.string().min(1)),
   gmailScheduleId: z.string().guid().optional().nullable(),
   gmailSubjectPattern: z.string().optional().nullable(), // Gmail件名パターン（CSV取得用）
-  templateType: z.enum(['TABLE', 'CARD_GRID']).default('TABLE'),
+  templateType: z.enum(['TABLE', 'CARD_GRID']),
   templateConfig: templateConfigSchema,
 });
 
-// CSVダッシュボード更新スキーマ
-export const csvDashboardUpdateSchema = csvDashboardCreateSchema.partial();
+// CSVダッシュボード作成スキーマ
+export const csvDashboardCreateSchema = csvDashboardFields.extend({
+  displayPeriodDays: csvDashboardFields.shape.displayPeriodDays.default(1),
+  ingestMode: csvDashboardFields.shape.ingestMode.default('APPEND'),
+  dedupKeyColumns: csvDashboardFields.shape.dedupKeyColumns.default([]),
+  templateType: csvDashboardFields.shape.templateType.default('TABLE'),
+});
+
+// CSVダッシュボード更新スキーマ（送られていない項目は今の値を残すので、既定値を付けない）
+export const csvDashboardUpdateSchema = csvDashboardFields.partial().extend({
+  enabled: z.boolean().optional(),
+});
 
 // パラメータスキーマ
 export const csvDashboardParamsSchema = z.object({

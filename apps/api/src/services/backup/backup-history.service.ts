@@ -192,6 +192,17 @@ export class BackupHistoryService {
   }
 
   /**
+   * 作成した控えのパスと、その対象。ファイルの状態は件数での更新があるため絞らない。
+   */
+  async listBackupPathOwners(targetKind: string): Promise<Array<{ targetSource: string; backupPath: string }>> {
+    const records = await prisma.backupHistory.findMany({
+      where: { operationType: BackupOperationType.BACKUP, targetKind, backupPath: { not: null } },
+      select: { targetSource: true, backupPath: true }
+    });
+    return records.flatMap(({ targetSource, backupPath }) => (backupPath ? [{ targetSource, backupPath }] : []));
+  }
+
+  /**
    * バックアップパスに基づいてファイルステータスをDELETEDに更新
    */
   async markHistoryAsDeletedByPath(backupPath: string): Promise<number> {

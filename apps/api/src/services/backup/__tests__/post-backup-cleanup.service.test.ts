@@ -6,12 +6,14 @@ const {
   deleteBackupMock,
   markHistoryAsDeletedByPathMock,
   markExcessHistoryAsDeletedMock,
+  listBackupPathOwnersMock,
 } = vi.hoisted(() => ({
   createFromTargetMock: vi.fn(),
   listBackupsMock: vi.fn(),
   deleteBackupMock: vi.fn(),
   markHistoryAsDeletedByPathMock: vi.fn(),
   markExcessHistoryAsDeletedMock: vi.fn(),
+  listBackupPathOwnersMock: vi.fn(),
 }));
 
 vi.mock('../storage-provider-factory.js', () => ({
@@ -34,6 +36,7 @@ vi.mock('../backup-history.service.js', () => ({
     return {
       markHistoryAsDeletedByPath: markHistoryAsDeletedByPathMock,
       markExcessHistoryAsDeleted: markExcessHistoryAsDeletedMock,
+      listBackupPathOwners: listBackupPathOwnersMock,
     };
   }),
 }));
@@ -54,6 +57,7 @@ describe('cleanupBackupsAfterManualExecution', () => {
     });
     markHistoryAsDeletedByPathMock.mockResolvedValue(1);
     markExcessHistoryAsDeletedMock.mockResolvedValue(1);
+    listBackupPathOwnersMock.mockResolvedValue([]);
   });
 
   it('returns immediately when targetConfig is missing', async () => {
@@ -191,5 +195,59 @@ describe('cleanupBackupsAfterManualExecution', () => {
 
     expect(deleteBackupMock).toHaveBeenCalledTimes(1);
     expect(deleteBackupMock).toHaveBeenCalledWith('/backups/csv/2026-01-01/employees.csv');
+  });
+
+  describe('targets whose files have the same name', () => {
+    const first = '/app/a/settings.json';
+    const second = '/app/b/settings.json';
+    const stored = (day: number) => `/backups/file/2026-07-0${day}T00-00-00-000Z/settings.json`;
+    const owner = (source: string, day: number) => ({
+      targetSource: source,
+      backupPath: `file/2026-07-0${day}T00-00-00-000Z/settings.json`,
+    });
+    const run = async (targets: string[], days: number[]) => {
+      listBackupsMock.mockResolvedValue(
+        days.map((day) => ({ path: stored(day), modifiedAt: new Date(`2026-07-0${day}T00:00:00Z`) }))
+      );
+      await cleanupBackupsAfterManualExecution({
+        config: {
+          storage: { provider: 'dropbox', options: {} },
+          targets: targets.map((source) => ({ kind: 'file', source })),
+        } as any,
+        targetConfig: { kind: 'file', source: first, retention: { maxBackups: 1 } } as any,
+        targetKind: 'file',
+        targetSource: first,
+        protocol: 'https:',
+        host: 'example.local',
+        resolvedProviders: ['dropbox'],
+        results: [{ provider: 'dropbox', success: true }],
+        onTokenUpdate: vi.fn(),
+      });
+      return deleteBackupMock.mock.calls.map(([path]) => path);
+    };
+
+    it('deletes only the backups recorded for this target', async () => {
+      listBackupPathOwnersMock.mockResolvedValue([owner(first, 1), owner(second, 2), owner(first, 3)]);
+      expect(await run([first, second], [1, 2, 3])).toEqual([stored(1)]);
+    });
+
+    it('keeps backups without a record while another target has the same name', async () => {
+      listBackupPathOwnersMock.mockResolvedValue([owner(first, 3), owner(first, 4)]);
+      expect(await run([first, second], [1, 3, 4])).toEqual([stored(3)]);
+    });
+
+    it('keeps backups without a record when a removed target had the same name', async () => {
+      listBackupPathOwnersMock.mockResolvedValue([owner(second, 2), owner(first, 3)]);
+      expect(await run([first], [1, 2, 3])).toEqual([]);
+    });
+
+    it('deletes backups without a record when no other target has the same name', async () => {
+      expect(await run([first], [1, 2])).toEqual([stored(1)]);
+    });
+
+    it('deletes nothing when the records cannot be read', async () => {
+      listBackupPathOwnersMock.mockRejectedValue(new Error('db down'));
+      expect(await run([first], [1, 2])).toEqual([]);
+    });
   });
 });

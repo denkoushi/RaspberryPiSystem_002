@@ -3,9 +3,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { MachinesPage } from './MachinesPage';
 
-const mocks = vi.hoisted(() => ({ update: vi.fn(), create: vi.fn(), resourceCd: '021', addTag: vi.fn(), removeTag: vi.fn(), factory: 'MISHIMA', nfcEvent: null as unknown }));
+const mocks = vi.hoisted(() => ({ update: vi.fn(), create: vi.fn(), resourceCd: '021', addTag: vi.fn(), removeTag: vi.fn(), factory: 'MISHIMA', nfcEvent: null as unknown, shortName: '' }));
 vi.mock('../../api/hooks', () => ({
-  useMachines: () => ({ data: [{ id: 'm1', equipmentManagementNumber: '10018', name: '加工機', resourceCd: mocks.resourceCd, factory: mocks.factory, nfcTags: [{ id: 'tag1', uid: 'UID-1' }] }], isLoading: false }),
+  useMachines: () => ({ data: [{ id: 'm1', equipmentManagementNumber: '10018', name: '加工機', resourceCd: mocks.resourceCd, shortName: mocks.shortName, factory: mocks.factory, nfcTags: [{ id: 'tag1', uid: 'UID-1' }] }], isLoading: false }),
   useMachineResourceChoices: () => ({ data: [{ resourceCd: '021', addTag: vi.fn(), removeTag: vi.fn(), factory: 'MISHIMA', nfcEvent: null as unknown, resourceName: '旋盤' }, { resourceCd: '022', resourceName: '研削盤' }] }),
   useMachineMutations: () => ({ create: { mutateAsync: mocks.create }, update: { mutateAsync: mocks.update }, remove: {}, addTag: { mutateAsync: mocks.addTag }, removeTag: { mutateAsync: mocks.removeTag } }),
 }));
@@ -16,6 +16,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mocks.resourceCd = '021';
   mocks.factory = 'MISHIMA';
+  mocks.shortName = '';
 });
 
 describe('MachinesPage resourceCd', () => {
@@ -38,6 +39,17 @@ describe('MachinesPage resourceCd', () => {
     expect(screen.getByRole('combobox', { name: '資源CD' })).toHaveValue('099');
     fireEvent.click(screen.getByRole('button', { name: '上書き保存' }));
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith({ id: 'm1', payload: expect.objectContaining({ resourceCd: '099' }) }));
+  });
+
+  it('sends an empty string only for a field cleared during edit', async () => {
+    mocks.shortName = '旧略称';
+    render(<MachinesPage />);
+    fireEvent.click(screen.getByRole('button', { name: '編集', exact: true }));
+    fireEvent.change(screen.getByDisplayValue('旧略称'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: '上書き保存' }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
+    expect(mocks.update.mock.calls[0][0].payload).toMatchObject({ shortName: '' });
+    expect(mocks.update.mock.calls[0][0].payload.maker).toBeUndefined();
   });
 
   it('sends resourceCd on creation', async () => {

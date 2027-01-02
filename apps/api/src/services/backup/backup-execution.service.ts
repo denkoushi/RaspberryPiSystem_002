@@ -136,6 +136,8 @@ export async function executeBackupAcrossProviders(
         if (!result.success && safeProvider === 'dropbox') {
           const recovery = await recoverAndRetryBackupOnInsufficientSpace({
             backupService,
+            config,
+            targetSource,
             target,
             backupOptions: { label },
             errorMessage: result.error
