@@ -15,3 +15,6 @@ def load(name):
 ReleaseGateEntryTest = load('test_release_gate_entry').ReleaseGateEntryTest
 ReadPi5StatusTest = load('test_read_pi5_status').ReadPi5StatusTest
 ReadImageShaTest = load('test_read_image_sha').ReadImageShaTest
+MergeHoldTest = load('test_merge_hold').MergeHoldTest
+MergePrTest = load('test_merge_pr').MergePrTest
+UpdateAllClientsHoldTest = load('test_update_all_clients_hold').UpdateAllClientsHoldTest
