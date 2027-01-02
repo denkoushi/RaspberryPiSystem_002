@@ -18,3 +18,7 @@ ReadImageShaTest = load('test_read_image_sha').ReadImageShaTest
 MergeHoldTest = load('test_merge_hold').MergeHoldTest
 MergePrTest = load('test_merge_pr').MergePrTest
 UpdateAllClientsHoldTest = load('test_update_all_clients_hold').UpdateAllClientsHoldTest
+VerifyGateTest = load('test_release_pc').VerifyGateTest
+ReleaseCallTest = load('test_release_pc').ReleaseCallTest
+ReleaseClientTest = load('test_release_pc').ReleaseClientTest
+StartReleaseTest = load('test_start_release').StartReleaseTest

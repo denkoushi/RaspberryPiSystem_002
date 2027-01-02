@@ -218,6 +218,12 @@ class MergePrTest(unittest.TestCase):
         self.status_path.unlink()
         self.refused('読めない')
 
+    def test_release_run_hold_blocks_by_itself(self):
+        merge_hold.write(self.hold_path, False, NOW - timedelta(hours=1))
+        merge_hold.write(merge_hold.run_path(self.hold_path), True, NOW)
+        reasons = gate.pi5_reasons(self.hold_path.with_name('none.json'), self.hold_path, NOW)[0]
+        self.assertTrue(any(reason.startswith('PC の反映: ') for reason in reasons))
+
     def test_release_hold(self):
         merge_hold.write(self.hold_path, True, NOW - timedelta(hours=3))
         self.refused('印がある', '2時間を超えている')

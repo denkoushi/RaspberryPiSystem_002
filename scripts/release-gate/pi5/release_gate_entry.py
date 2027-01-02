@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""SSH forced command on Pi5: answers the read-only ``status`` request."""
+"""SSH forced command on Pi5: answers ``status``; the release key may also send ``start``.
+
+Which one a key may do is fixed by the arguments in authorized_keys, never by the client.
+"""
 from __future__ import annotations
 
 import http.client
@@ -25,6 +28,12 @@ RUN_STATES = ("running", "succeeded", "failed", "unknown")
 HEALTH_VALUES = ("ok", "ng")
 ERROR_CODES = ("command_not_allowed", "invalid_request", "unsupported_version",
                "request_too_large", "request_timeout", "internal_error")
+START_ERRORS = ("stopped", "bad_config", "invalid_request", "busy", "release_running", "release_unknown",
+                "fetch_failed", "not_main_tip", "checks_unreadable", "checks_not_passed", "current_unknown",
+                "not_forward", "dirty_checkout", "checkout_failed", "start_failed", "start_unknown",
+                "internal_error")
+START_COMMAND = ["/usr/bin/sudo", "-n", "/usr/bin/python3", "-I", "/usr/local/lib/release-gate/start_release.py"]
+START_TIMEOUT = 840
 UNIT_ID = re.compile(rf"raspi-standard-release-({RUN_ID_PATTERN})\.service")
 FINISHED = (("active", "exited"), ("failed", "failed"), ("inactive", "dead"))
 IMAGE_SHA_COMMAND = ["/usr/bin/sudo", "-n", "/usr/bin/python3", "-I",
@@ -196,17 +205,42 @@ def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def check_request(data: bytes) -> None:
+def check_request(data: bytes, release: bool = False) -> str | None:
+    """Return the SHA of an allowed ``start`` request, or None for ``status``."""
     try:
         request = json.loads(data.decode("utf-8"), object_pairs_hook=unique_object)
     except (ValueError, RecursionError):
         raise Refused("invalid_request") from None
-    if not isinstance(request, dict) or set(request) != {"schemaVersion", "command"}:
+    keys = {"schemaVersion", "command"}
+    if release and isinstance(request, dict) and request.get("command") == "start":
+        keys = keys | {"sha"}
+    if not isinstance(request, dict) or set(request) != keys:
         raise Refused("invalid_request")
     if type(request["schemaVersion"]) is not int or request["schemaVersion"] != 1:
         raise Refused("unsupported_version")
+    if "sha" in keys:
+        if sha_or_none(request["sha"]) is None:
+            raise Refused("invalid_request")
+        return request["sha"]
     if request["command"] != "status":
         raise Refused("command_not_allowed")
+    return None
+
+
+def start_release(sources: Sources, sha: str) -> tuple[int, dict[str, object]]:
+    # 返事が読めない時は、始まったかどうか分からない。決まった形のほかは client へ渡さない。
+    try:
+        result = sources.run(START_COMMAND, env={"LC_ALL": "C"}, input=json.dumps({"sha": sha}).encode(),
+                             capture_output=True, timeout=START_TIMEOUT)
+        reply = json.loads(result.stdout)
+        if (result.returncode == 0 and set(reply) == {"schemaVersion", "started", "runId"}
+                and reply["started"] is True and re.fullmatch(RUN_ID_PATTERN, reply["runId"])):
+            return 0, {"schemaVersion": 1, "started": True, "runId": reply["runId"]}
+        if set(reply) == {"schemaVersion", "error"} and reply["error"] in START_ERRORS:
+            return 2, {"schemaVersion": 1, "error": reply["error"]}
+    except (OSError, ValueError, TypeError, RecursionError, subprocess.SubprocessError):
+        pass
+    return 2, {"schemaVersion": 1, "error": "start_unknown"}
 
 
 def main(argv: list[str], environ: Mapping[str, str], sources: Sources = Sources(),
@@ -214,10 +248,13 @@ def main(argv: list[str], environ: Mapping[str, str], sources: Sources = Sources
     code = 0
     try:
         # 引数とクライアントの命令文を断ることで、シェル・scp・sftp に使えないようにする。
-        if argv or environ.get("SSH_ORIGINAL_COMMAND"):
+        if argv not in ([], ["release"]) or environ.get("SSH_ORIGINAL_COMMAND"):
             raise Refused("command_not_allowed")
-        check_request(read_request(input_fd, input_timeout))
-        reply = collect_status(sources)
+        sha = check_request(read_request(input_fd, input_timeout), argv == ["release"])
+        if sha is None:
+            reply = collect_status(sources)
+        else:
+            code, reply = start_release(sources, sha)
     except Refused as error:
         code, reply = 2, {"schemaVersion": 1, "error": str(error)}
     except BaseException:

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Hold PC merges while the Mac prepares a release. The Mac calls set/clear over SSH.
+"""Hold PC merges while a release is prepared. The Mac calls set/clear over SSH.
+
+release.py run keeps its own hold (``--run``), so neither side removes the other's.
 
 ``clear`` keeps the file and records when the hold ended, so that merge_pr.py can
 reject a Pi5 status read before that. A hold is never removed automatically.
@@ -29,6 +31,11 @@ STALE_AFTER = timedelta(hours=2)
 def default_path() -> Path:
     # HOME で別の場所に差し替えられないように、利用者の登録から求める。
     return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/pi5-merge-hold.json"
+
+
+def run_path(path: Path) -> Path:
+    """The hold of release.py run, beside the Mac's hold. Guarded by the same lock."""
+    return path.with_name(f"{path.stem}-run{path.suffix}")
 
 
 @contextlib.contextmanager
@@ -103,13 +110,15 @@ def write(path: Path, held: bool, now: datetime) -> None:
 def main(argv: list[str], path: Path | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("command", choices=("set", "clear", "show"))
-    command = parser.parse_args(argv).command
+    parser.add_argument("--run", action="store_true", help="the hold left by release.py run")
+    args = parser.parse_args(argv)
     path = path or default_path()
-    if command != "show":
+    target = run_path(path) if args.run else path
+    if args.command != "show":
         with locked(path):  # 進行中のマージがあれば終わるまで待つ。
-            write(path, command == "set", datetime.now(timezone.utc))
+            write(target, args.command == "set", datetime.now(timezone.utc))
     now = datetime.now(timezone.utc)
-    state = read(path)
+    state = read(target)
     print(describe(state, now) if state and state["held"] else "印はない")
     return 0
 

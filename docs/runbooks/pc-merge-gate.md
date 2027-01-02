@@ -23,6 +23,8 @@
 
     python3 scripts/release-gate/pc/merge_hold.py show    # set / clear も同じ形
 
+[PC からの反映](./pc-release.md) の `release.py run` は別の印(`--run` を付けて操作する)を使い、マージの道具は両方を確かめる。
+
 印はマージの道具を動かす利用者の `~/.local/state/pi5-merge-hold.json`。2時間を超えて残っても自動では外れない。`show` と `merge_pr.py` が「2時間を超えている」と出したら、Mac の反映が終わっていることを確かめてから `clear` する。壊れたファイルは印ありと扱い、`clear` で直る。`merge` は確かめの始めからマージの命令が終わるまで隣の `.lock` を持つので、その間の `set` / `clear` は終わるのを待つ。
 
 ## Mac 側の設定
