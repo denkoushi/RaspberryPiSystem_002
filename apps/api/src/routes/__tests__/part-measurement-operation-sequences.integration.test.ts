@@ -918,11 +918,14 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     async step([kind, values]: Step) {
       const t = (values[0] ?? 0) % 2;
       this.executed.push([kind, values]);
+      // 実行できなくても、保存の試みなどで端末の状態を変えた手順は、流し直しのために残す。
+      const state = () => JSON.stringify(this.terminals, (_, x) => (x instanceof Map || x instanceof Set ? [...x] : x));
+      const before = state();
       const ran = await this.run(t, this.terminals[t]!.edit, kind, values);
       if (ran) {
         stats.commands[kind] = (stats.commands[kind] ?? 0) + 1;
         await this.verify();
-      } else {
+      } else if (state() === before) {
         this.executed.pop();
       }
       this.outcomes += ran ? 'o' : '-';
