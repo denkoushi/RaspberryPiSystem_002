@@ -23,6 +23,8 @@ import {
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
+import { assertKnownValues } from './part-measurement-sheet-known-values.js';
+import { isBlankValue, parseDecimal } from './self-inspection/shared.js';
 import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
 import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
@@ -93,6 +95,11 @@ export type PatchSheetInput = {
     templateItemId: string;
     value?: string | number | null;
   }>;
+  /** 画面が知っている保存済みの値。添えてあるときだけ、今の値と照らして他の端末の値を守る。古い画面は添えない。 */
+  base?: {
+    quantities?: Array<number | null>;
+    results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null>; savedAt?: string }>;
+  };
 };
 
 export type FindOrOpenInput = {
@@ -117,27 +124,6 @@ function lockExpiryFromNow(): Date {
 function isLockValid(sheet: { editLockExpiresAt: Date | null }): boolean {
   if (!sheet.editLockExpiresAt) return false;
   return sheet.editLockExpiresAt.getTime() > Date.now();
-}
-
-function parseDecimal(value: string | number | null | undefined): Prisma.Decimal | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return new Prisma.Decimal(String(value));
-  }
-  const s = value.trim();
-  if (s.length === 0) return null;
-  try {
-    return new Prisma.Decimal(s);
-  } catch {
-    return null;
-  }
-}
-
-function isBlankValue(value: string | number | null | undefined): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === 'string') return value.trim().length === 0;
-  return false;
 }
 
 function countDecimalPlaces(value: string | number, decimal: Prisma.Decimal): number {
@@ -567,12 +553,13 @@ export class PartMeasurementSheetService {
       await lockPartMeasurementSheetRow(tx, id);
       const lockedSheet = await tx.partMeasurementSheet.findUniqueOrThrow({
         where: { id },
-        include: { template: { include: partMeasurementTemplateFullInclude } }
+        include: { template: { include: partMeasurementTemplateFullInclude }, results: true }
       });
       if (lockedSheet.status !== 'DRAFT') {
         throw new ApiError(409, '下書き以外は更新できません', undefined, 'PART_MEASUREMENT_STATE_CONFLICT');
       }
       await this.assertDraftEditLock(lockedSheet, clientDeviceId);
+      assertKnownValues(lockedSheet, input, clientDeviceId);
       await this.refreshEditLock(tx, id, clientDeviceId ?? undefined);
 
       const data: Prisma.PartMeasurementSheetUpdateInput = {};
@@ -605,8 +592,10 @@ export class PartMeasurementSheetService {
       const updated = await tx.partMeasurementSheet.findUnique({ where: { id } });
       const q = updated?.quantity;
       if (typeof q === 'number' && q >= 0) {
-        await tx.partMeasurementResult.deleteMany({
-          where: { sheetId: id, pieceIndex: { gte: q } }
+        // 空にした時刻を updatedAt に残すため、行は消さない(assertKnownValues が見る)。確定するときに消す。
+        await tx.partMeasurementResult.updateMany({
+          where: { sheetId: id, pieceIndex: { gte: q }, NOT: { value: null } },
+          data: { value: null }
         });
       }
 
@@ -644,12 +633,14 @@ export class PartMeasurementSheetService {
             throw new ApiError(400, `小数桁数は最大${item.decimalPlaces}桁です`);
           }
           if (isBlankValue(r.value)) {
-            await tx.partMeasurementResult.deleteMany({
+            await tx.partMeasurementResult.updateMany({
               where: {
                 sheetId: id,
                 pieceIndex: r.pieceIndex,
-                templateItemId: r.templateItemId
-              }
+                templateItemId: r.templateItemId,
+                NOT: { value: null }
+              },
+              data: { value: null }
             });
             continue;
           }
@@ -717,6 +708,7 @@ export class PartMeasurementSheetService {
       if (actualCount < expectedCount) {
         throw new ApiError(400, '未入力の測定値があります');
       }
+      await tx.partMeasurementResult.deleteMany({ where: { sheetId: id, value: null } });
       await tx.partMeasurementSheet.update({
         where: { id },
         data: {
@@ -818,7 +810,7 @@ export class PartMeasurementSheetService {
 
     const items = sheet.template?.items ?? [];
     const itemById = new Map(items.map((it) => [it.id, it]));
-    const sortedResults = [...sheet.results].sort((a, b) => {
+    const sortedResults = sheet.results.filter((r) => r.value !== null).sort((a, b) => {
       if (a.pieceIndex !== b.pieceIndex) return a.pieceIndex - b.pieceIndex;
       const oa = itemById.get(a.templateItemId)?.sortOrder ?? 0;
       const ob = itemById.get(b.templateItemId)?.sortOrder ?? 0;

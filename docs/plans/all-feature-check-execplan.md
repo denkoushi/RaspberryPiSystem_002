@@ -87,7 +87,7 @@
 
 - 最初の指示の順番が「製番ボードの操作を増やす」を先にしていたため、仕事が製番ボードの不具合直しに狭まった。この文書の順番で置き換えた。
 
-- (2027-01-01) 検査図面の測定の票(コードで確認、未修正): 保存に版の照合が無く、画面は開いた時に読んだ全ての値を送る。編集の占有(3分)が切れた後は、読み直していない画面の保存が、間に別の端末が入れた値を上書きする(`part-measurement-sheet.service.ts` の `assertDraftEditLock`、`KioskInspectionDrawingEditPage.tsx` の `flushSave`)。並行して直す。アプリの変更なのでマージと反映は Mac。
+- (2027-01-01) 検査図面の測定の票(コードで確認、2027-01-02 修正済み): 保存に版の照合が無く、画面は開いた時に読んだ全ての値を送る。編集の占有(3分)が切れた後は、読み直していない画面の保存が、間に別の端末が入れた値を上書きする(`part-measurement-sheet.service.ts` の `assertDraftEditLock`、`KioskInspectionDrawingEditPage.tsx` の `flushSave`)。保存に画面が知っていた値を添え、今の値が食い違う保存は 409 で断るようにした。
 
 ## Decision Log
 

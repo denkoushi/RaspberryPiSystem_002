@@ -1880,7 +1880,7 @@ describe('part-measurement templates API', () => {
     const afterClear = await prisma.partMeasurementResult.findFirst({
       where: { sheetId, templateItemId: itemId, pieceIndex: 0 }
     });
-    expect(afterClear).toBeNull();
+    expect(afterClear?.value).toBeNull();
 
     await app.inject({
       method: 'PATCH',

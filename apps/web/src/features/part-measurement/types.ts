@@ -739,7 +739,7 @@ export type PartMeasurementSheetDto = {
   updatedAt: string;
   finalizedAt: string | null;
   template: PartMeasurementTemplateDto | null;
-  results: Array<{ id: string; pieceIndex: number; templateItemId: string; value: string | null }>;
+  results: Array<{ id: string; pieceIndex: number; templateItemId: string; value: string | null; updatedAt: string }>;
   employee: { id: string; displayName: string; employeeCode: string } | null;
 };
 

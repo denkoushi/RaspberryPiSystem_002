@@ -2,10 +2,13 @@
  * 検査図面の「測定の票」(記録表)の操作を、本物の API と DB で2台の端末から組み合わせて流す。
  * 画面は KioskInspectionDrawingEditPage と usePartMeasurementSheetActions が覚える内容と送る内容を写した模型
  * (React なので動かさない。600ms の自動保存は、入力1回につき1回の送信にする)。
+ * 送る中身と返事の反映は、画面と同じ MeasurementSheetDraft が決める。
+ * 他の端末が保存して、この画面に出していない値は、保存で消えない(食い違いとして断られ、何も変わらない)。
  */
 import Fastify, { type FastifyInstance } from 'fastify';
 import * as fc from 'fast-check';
 import type { AsyncCommand } from 'fast-check';
+import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ciWorkerDatabaseUrl } from '../../test/ci-worker-database.js';
@@ -44,7 +47,10 @@ let db: typeof import('../../lib/prisma.js').prisma;
 let itemIds: string[] = [];
 const devices: { id: string; apiKey: string }[] = [];
 const employees: { id: string; tag: string; active: boolean }[] = [];
-const stats = { runs: 0, saves: 0, commands: {} as Record<string, number>, refused: {} as Record<string, number> };
+/** expiredSaves は占有が切れた後にサーバーへ届いた測定値の保存、conflicts は食い違いで断られた保存。 */
+const stats = {
+  runs: 0, saves: 0, commands: {} as Record<string, number>, refused: {} as Record<string, number>, expiredSaves: 0, conflicts: 0
+};
 const count = (bag: Record<string, number>, key: string) => { bag[key] = (bag[key] ?? 0) + 1; };
 
 type Values = Record<string, string>;
@@ -68,7 +74,7 @@ async function snapshot(productNo: string) {
         const row = s.results.find((r) => r.pieceIndex === 0 && r.templateItemId === id);
         return [id, row?.value == null ? null : Number(row.value)];
       })) as Record<string, number | null>,
-      rows: s.results.length
+      rows: s.results.filter((r) => r.value !== null).length
     }))
   };
 }
@@ -88,7 +94,27 @@ function checkRules(all: Snapshot) {
   if (all.completed !== completed) throw new Error(`決まりH[まとまりの完了は票の状態と合う]: ${all.completed} / ${all.sheets.map((s) => s.status)}`);
 }
 
-type Body = { employeeTagUid?: string; quantity?: 1; results?: { pieceIndex: 0; templateItemId: string; value: string | null }[] };
+type Body = {
+  employeeTagUid?: string; quantity?: number;
+  results?: { pieceIndex: number; templateItemId: string; value: string | null }[];
+  base?: unknown;
+};
+type Conflict = { quantity?: number | null; cells: { pieceIndex: number; templateItemId: string; value: string | null }[] };
+type Draft = {
+  cells: Record<string, string>;
+  quantityInput: string;
+  reset(sheet: Reply['sheet']): void;
+  buildPatch(items: { id: string }[]): Body;
+  hasUnsaved(items: { id: string }[]): boolean;
+  merge(sheet: Reply['sheet'], sent?: Body): boolean;
+  markUnconfirmed(sent: Body): void;
+  resolveConflict(conflict: Conflict, keep: 'saved' | 'mine'): void;
+};
+let web: {
+  MeasurementSheetDraft: new () => Draft;
+  resultKey(pieceIndex: number, itemId: string): string;
+  readMeasurementSheetConflict(e: unknown): Conflict | null;
+};
 type Request =
   | { type: 'patch'; sheetId: string; body: Body }
   | { type: 'finalize' | 'cancel' | 'invalidate'; sheetId: string }
@@ -159,24 +185,56 @@ const comparable = (sheet: Sheet) => JSON.stringify({ ...sheet, lockUntil: sheet
 /** 1台の端末の、開いている画面が覚えている内容。開き直すと作り直す。 */
 type Screen = {
   sheet: { id: string; status: string } | null;
-  local: Values;
+  draft: Draft;
+  /** この画面が出した「票の欄=値」 */
+  shown: Set<string>;
+  /** 食い違いで断られ、どちらを残すか選ぶのを待っている */
+  conflict: Conflict | null;
+  /** 保存の返事で他の端末の値が画面に入った回数 */
+  othersChanged: number;
   /** 「別端末が編集中」を出した後。引き継ぐか読み直すまで入力できない。 */
   locked: boolean;
   pendingTag: string | null;
-  last: Request | null;
+  /** 最後に送った要求と、送った画面が出していた値 */
+  last: { request: Request; shown: Set<string> } | null;
 };
-const blank = (): Screen => ({ sheet: null, local: {}, locked: false, pendingTag: null, last: null });
-const localFrom = (sheet: { results: { templateItemId: string; value: unknown }[] }): Values => Object.fromEntries(itemIds.map((id) => {
-  const value = sheet.results.find((r) => r.templateItemId === id)?.value;
-  return [id, value == null ? '' : String(value)];
-}));
+const blank = (): Screen => ({
+  sheet: null, draft: new web.MeasurementSheetDraft(), shown: new Set(), conflict: null, othersChanged: 0,
+  locked: false, pendingTag: null, last: null
+});
+const items = () => itemIds.map((id) => ({ id }));
 
-type Reply = { sheet: { id: string; status: string; results: { templateItemId: string; value: unknown }[] }; mode?: string };
+type Reply = {
+  sheet: {
+    id: string; status: string; quantity: number | null; results: { pieceIndex: number; templateItemId: string; value: unknown }[];
+  };
+  mode?: string;
+};
+
+/** 画面に出ている値を覚える。 */
+function remember(screen: Screen) {
+  for (const id of itemIds) {
+    const value = number(screen.draft.cells[web.resultKey(0, id)]);
+    if (value !== null) screen.shown.add(`${screen.sheet?.id}:${id}=${value}`);
+  }
+}
+
+function opened(reply: Reply, last: Screen['last']): Screen {
+  const screen: Screen = { ...blank(), last, sheet: { id: reply.sheet.id, status: reply.sheet.status } };
+  screen.draft.reset(reply.sheet);
+  screen.draft.quantityInput = '1';
+  remember(screen);
+  return screen;
+}
 
 class Terminals {
   readonly executed: Step[] = [];
   readonly screens = [blank(), blank()];
   private fault: null | 'drop-request' | 'drop-reply' = null;
+  /** 直前の要求は、端末に返事が届かなかった */
+  private lost = false;
+  /** 「票:欄」の値を最後に変えた端末 */
+  private changedBy = new Map<string, number>();
 
   constructor(readonly productNo: string) {}
 
@@ -188,16 +246,22 @@ class Terminals {
   }
 
   /** 書き込みを1回送り、前後の DB を決まりと比べる。端末に返事が届かなければ undefined。 */
-  private async send(dev: number, request: Request): Promise<Reply | undefined> {
+  private async send(dev: number, request: Request, resend?: Screen['last']): Promise<Reply | undefined> {
     const screen = this.screens[dev]!;
-    screen.last = request;
+    const shown = resend?.shown ?? screen.shown;
+    screen.last = { request, shown };
     const fault = this.fault;
     this.fault = null;
+    this.lost = fault !== null;
     stats.saves++;
     const before = await snapshot(this.productNo);
     const deviceId = devices[dev]!.id;
     const where = `端末${dev} ${request.type}${fault ? `(${fault})` : ''}`;
     if (fault === 'drop-request') return undefined;
+    if (request.type === 'patch' && request.body.results) {
+      const target = before.sheets.find((s) => s.id === request.sheetId)!;
+      if (target.lock && target.lockUntil <= Date.now()) stats.expiredSaves++;
+    }
 
     const response = request.type === 'open'
       ? await this.inject(dev, 'POST', 'sheets/find-or-open', {
@@ -230,6 +294,40 @@ class Terminals {
     } else {
       const target = before.sheets.find((s) => s.id === request.sheetId)!;
       const expected = reasons(target, request, deviceId);
+      const results = request.type === 'patch' ? request.body.results ?? [] : [];
+      const key = (id: string) => `${target.id}:${id}`;
+      const conflict = web.readMeasurementSheetConflict({ response: { status: response.statusCode, data: response.json() } });
+      if (conflict) {
+        stats.conflicts++;
+        if (expected.some(([status]) => status !== 400)) {
+          throw new Error(`決まりR[先に断る理由がある要求は食い違いにしない]: ${where} ${JSON.stringify(expected)}`);
+        }
+        const wrong = conflict.quantity !== undefined
+          || conflict.cells.some((c) => number(c.value) !== target.values[c.templateItemId]);
+        if (wrong) throw new Error(`決まりK[食い違いは今の値を知らせる]: ${where} ${JSON.stringify([conflict, target.values])}`);
+        if (!resend && !conflict.cells.some((c) => this.changedBy.get(key(c.templateItemId)) === 1 - dev)) {
+          throw new Error(`決まりK[他の端末が変えていない保存は断らない]: ${where} ${JSON.stringify(conflict)}`);
+        }
+        count(stats.refused, `${response.statusCode} ${body.message}`);
+        if (!unchanged) throw new Error(`決まりE[断った要求は何も変えない]: ${where} ${body.message}`);
+        checkRules(after);
+        // 再送の返事で、画面は内容を変えない。
+        if (!fault && !resend) screen.conflict = conflict;
+        return undefined;
+      }
+      if (ok) {
+        const hidden = results.filter((r) => {
+          const current = target.values[r.templateItemId];
+          return current !== null && current !== number(r.value) && this.changedBy.get(key(r.templateItemId)) === 1 - dev
+            && !shown.has(`${key(r.templateItemId)}=${current}`);
+        });
+        if (hidden.length) {
+          throw new Error(`決まりJ[他の端末が入れ、画面に出していない値は保存で消えない]: ${where} ${JSON.stringify([hidden, target.values])}`);
+        }
+        for (const r of results) {
+          if (number(r.value) !== target.values[r.templateItemId]) this.changedBy.set(key(r.templateItemId), dev);
+        }
+      }
       if (ok && expected.length) {
         throw new Error(`決まりR[断る理由がある要求は受け付けない]: ${where} ${target.status} ${JSON.stringify(expected)}`);
       }
@@ -265,28 +363,39 @@ class Terminals {
     screen.sheet = { id: reply.sheet.id, status: reply.sheet.status };
   }
 
-  private resultsOf(screen: Screen): Body {
-    return { quantity: 1, results: itemIds.map((id) => ({ pieceIndex: 0, templateItemId: id, value: screen.local[id]!.trim() || null })) };
+  /** 画面の保存。送る中身と、返事の有る無しごとの扱いは MeasurementSheetDraft に任せる。 */
+  private async save(dev: number): Promise<Reply | undefined> {
+    const screen = this.screens[dev]!;
+    const patch = screen.draft.buildPatch(items());
+    const reply = await this.send(dev, { type: 'patch', sheetId: screen.sheet!.id, body: patch });
+    if (!reply) {
+      if (this.lost) screen.draft.markUnconfirmed(patch);
+      return undefined;
+    }
+    if (screen.draft.merge(reply.sheet, patch)) screen.othersChanged++;
+    this.show(screen, reply);
+    remember(screen);
+    return reply;
   }
 
   private async apply(kind: Kind, [i = 0, n = 0]: number[]): Promise<boolean> {
     const dev = i % 2;
     const screen = this.screens[dev]!;
     const sheet = screen.sheet;
-    const editable = sheet?.status === 'DRAFT' && !screen.locked;
+    // 食い違いの確認を出している間は、入力も社員証も確定もできない。
+    const editable = sheet?.status === 'DRAFT' && !screen.locked && !screen.conflict;
     switch (kind) {
       case '開く': {
         const reply = await this.send(dev, { type: 'open' });
         if (!reply) return false;
-        this.screens[dev] = { ...blank(), last: screen.last, sheet: { id: reply.sheet.id, status: reply.sheet.status }, local: localFrom(reply.sheet) };
+        this.screens[dev] = opened(reply, screen.last);
         return true;
       }
       case '開き直し': {
         if (!sheet) return false;
         const response = await this.inject(dev, 'GET', `sheets/${sheet.id}`);
         if (response.statusCode !== 200) throw new Error(`決まりR[票の読み直しは断られない]: ${response.statusCode} ${response.body}`);
-        const reply = response.json() as Reply;
-        this.screens[dev] = { ...blank(), last: screen.last, sheet: { id: reply.sheet.id, status: reply.sheet.status }, local: localFrom(reply.sheet) };
+        this.screens[dev] = opened(response.json() as Reply, screen.last);
         return true;
       }
       case '社員証': {
@@ -300,22 +409,24 @@ class Terminals {
       }
       case '入力': {
         if (!editable) return false;
-        screen.local[itemIds[n % itemIds.length]!] = INPUTS[Math.floor(n / itemIds.length) % INPUTS.length]!;
-        const reply = await this.send(dev, { type: 'patch', sheetId: sheet.id, body: this.resultsOf(screen) });
-        if (reply) this.show(screen, reply);
-        return !!reply;
+        const value = INPUTS[Math.floor(n / itemIds.length) % INPUTS.length]!;
+        const id = itemIds[n % itemIds.length]!;
+        screen.draft.cells = { ...screen.draft.cells, [web.resultKey(0, id)]: value };
+        remember(screen);
+        return !!await this.save(dev);
       }
       case '確定': {
         if (!editable) return false;
-        const saved = await this.send(dev, { type: 'patch', sheetId: sheet.id, body: this.resultsOf(screen) });
-        if (!saved) return false; // 保存に失敗したら確定は送らない
-        this.show(screen, saved);
+        const pressed = { ...screen.draft.cells };
+        const othersChanged = screen.othersChanged;
+        if (!await this.save(dev)) return false; // 保存に失敗したら確定は送らない
+        if (screen.othersChanged !== othersChanged) return false; // 他の端末の値が入ったら、確かめるまで確定は送らない
         const reply = await this.send(dev, { type: 'finalize', sheetId: sheet.id });
         if (!reply) return false;
         this.show(screen, reply);
         const stored = (await snapshot(this.productNo)).sheets.find((s) => s.id === sheet.id)!;
-        if (itemIds.some((id) => stored.values[id] !== number(screen.local[id]))) {
-          throw new Error(`決まりI[確定した値は確定を押した画面の値]: ${JSON.stringify([stored.values, screen.local])}`);
+        if (itemIds.some((id) => stored.values[id] !== number(pressed[web.resultKey(0, id)]))) {
+          throw new Error(`決まりI[確定した値は確定を押した画面の値]: ${JSON.stringify([stored.values, pressed])}`);
         }
         return true;
       }
@@ -335,13 +446,29 @@ class Terminals {
         const reply = await this.send(dev, { type: 'transfer', sheetId: sheet.id, confirm });
         if (!reply) return false;
         const tag = screen.pendingTag;
-        Object.assign(screen, { local: localFrom(reply.sheet), locked: false, pendingTag: null });
+        Object.assign(screen, { locked: false, pendingTag: null });
         this.show(screen, reply);
+        screen.draft.merge(reply.sheet);
+        remember(screen);
         if (tag) {
           const updated = await this.send(dev, { type: 'patch', sheetId: sheet.id, body: { employeeTagUid: tag } });
           if (updated) this.show(screen, updated);
         }
+        // 引き継いだ画面は、残っている入力を自動保存する。
+        if (!screen.conflict && screen.draft.hasUnsaved(items())) await this.save(dev);
         return true;
+      }
+      case '食い違いの選択': {
+        const { conflict } = screen;
+        if (!conflict || !sheet) return false;
+        screen.draft.resolveConflict(conflict, n % 2 ? 'mine' : 'saved');
+        screen.conflict = null;
+        // 確認に出した値は、この画面が見た値
+        for (const c of conflict.cells) {
+          if (c.value !== null) screen.shown.add(`${sheet.id}:${c.templateItemId}=${Number(c.value)}`);
+        }
+        remember(screen);
+        return !!await this.save(dev);
       }
       case '3分経過': {
         const { count: expired } = await db.partMeasurementSheet.updateMany({
@@ -353,7 +480,7 @@ class Terminals {
       case '再送': {
         // 同じ要求がもう一度届く。画面はその返事で内容を変えない。
         if (!screen.last) return false;
-        return !!await this.send(dev, screen.last);
+        return !!await this.send(dev, screen.last.request, screen.last);
       }
       case '応答を失う': {
         this.fault = n % 2 ? 'drop-request' : 'drop-reply';
@@ -377,14 +504,16 @@ class Terminals {
   }
 }
 
-const KINDS = ['開く', '開き直し', '社員証', '入力', '確定', '取消・無効化', '引き継ぐ', '3分経過', '再送', '応答を失う'] as const;
+const KINDS = ['開く', '開き直し', '社員証', '入力', '確定', '取消・無効化', '引き継ぐ', '3分経過', '再送', '応答を失う', '食い違いの選択'] as const;
 type Kind = typeof KINDS[number];
 const WEIGHTS: Record<Kind, number> = {
-  開く: 3, 開き直し: 2, 社員証: 3, 入力: 6, 確定: 4, '取消・無効化': 2, 引き継ぐ: 3, '3分経過': 1, 再送: 2, 応答を失う: 2
+  開く: 3, 開き直し: 2, 社員証: 3, 入力: 6, 確定: 4, '取消・無効化': 2, 引き継ぐ: 3, '3分経過': 2, 再送: 2, 応答を失う: 2, 食い違いの選択: 4
 };
 /** 途中の段階から始めて、確定とその後まで届く回を増やす。values は [端末, 番号]。 */
 const FILLED: Step[] = [['開く', [0]], ['社員証', [0, 0]], ['入力', [0, 0]], ['入力', [0, 1]]];
-const STAGES: Step[][] = [[], [['開く', [0]], ['開く', [1]]], FILLED, [...FILLED, ['開く', [1]]]];
+/** 端末0の画面が知らないうちに、端末1が値を変えた所。 */
+const STALE: Step[] = [...FILLED, ['開く', [1]], ['3分経過', []], ['入力', [1, 2]], ['3分経過', []]];
+const STAGES: Step[][] = [[], [['開く', [0]], ['開く', [1]]], FILLED, [...FILLED, ['開く', [1]]], STALE];
 /** 手順、最後の票の状態、手順ごとの期待する結果(断られるべき手順は '-')。 */
 const FIXED: [name: string, steps: Step[], statuses: string[], outcomes: string][] = [
   ['入力→確定→無効化→作り直し', [...FILLED, ['確定', [0]], ['再送', [0]], ['取消・無効化', [0]], ['再送', [0]], ['開く', [0]]],
@@ -394,7 +523,11 @@ const FIXED: [name: string, steps: Step[], statuses: string[], outcomes: string]
   ['別の端末は断られ、引き継いで確定', [...FILLED, ['開く', [1]], ['社員証', [1, 1]], ['引き継ぐ', [1, 3]], ['引き継ぐ', [1, 0]],
     ['入力', [0, 2]], ['入力', [1, 3]], ['取消・無効化', [0]], ['確定', [1]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED'], 'ooooo--o-o-o--'],
   ['占有が切れた後は別の端末が保存できる', [...FILLED, ['開く', [1]], ['3分経過', []], ['入力', [1, 2]], ['入力', [0, 4]],
-    ['確定', [0]], ['引き継ぐ', [0, 0]], ['確定', [0]]], ['FINALIZED'], 'ooooooo--oo'],
+    ['確定', [0]], ['引き継ぐ', [0, 0]], ['確定', [0]], ['食い違いの選択', [0, 1]], ['確定', [0]]], ['FINALIZED'], 'ooooooo--o-oo'],
+  ['古い画面の同じ欄の保存は断り、保存済みの値か自分の値を選ぶ', [...STALE, ['入力', [0, 4]], ['確定', [0]], ['食い違いの選択', [0, 0]],
+    ['3分経過', []], ['入力', [1, 4]], ['3分経過', []], ['入力', [0, 0]], ['食い違いの選択', [0, 1]], ['確定', [0]]],
+    ['FINALIZED'], 'oooooooo--oooo-oo'],
+  ['他の端末の値が入った確定は送らず、確かめてから確定する', [...STALE, ['確定', [0]], ['確定', [0]]], ['FINALIZED'], 'oooooooo-o'],
   ['応答を失っても確定は1回', [...FILLED, ['応答を失う', [0, 1]], ['入力', [0, 2]], ['確定', [0]], ['応答を失う', [0, 0]], ['再送', [0]],
     ['確定', [0]], ['開き直し', [0]]], ['FINALIZED'], 'ooooo-oo--o'],
   ['開く・取消の応答を失う', [['応答を失う', [0, 0]], ['開く', [0]], ['開く', [0]], ['応答を失う', [0, 0]], ['取消・無効化', [0]],
@@ -433,6 +566,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const { registerErrorHandler } = await import('../../plugins/error-handler.js');
     const { registerPartMeasurementRoutes } = await import('../part-measurement/index.js');
     const helpers = await import('./helpers.js');
+    const draftModule = `${resolve(process.cwd(), '../web/src')}/features/part-measurement/measurementSheetDraft`;
+    web = (await import(draftModule)) as typeof web;
     app = Fastify();
     registerErrorHandler(app);
     await app.register(async (api) => registerPartMeasurementRoutes(api), { prefix: '/api' });
@@ -485,7 +620,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
   }, 120000);
 
   it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
-    Object.assign(stats, { runs: 0, saves: 0, commands: {}, refused: {} });
+    Object.assign(stats, { runs: 0, saves: 0, commands: {}, refused: {}, expiredSaves: 0, conflicts: 0 });
     const started = Date.now();
     let last: { steps: Step[]; error: unknown } | undefined;
     let other: unknown;
@@ -510,6 +645,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       ), { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false });
     } finally {
       await (active as Promise<unknown> | undefined)?.catch(() => undefined);
+      console.log(`占有切れの後の保存 ${stats.expiredSaves}、食い違い ${stats.conflicts}`);
       console.log(`測定の票 ${stats.runs} 通り、成功: ${JSON.stringify(stats.commands)}、断られた: ${JSON.stringify(stats.refused)}`);
       emit({
         type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands,
@@ -519,6 +655,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       });
     }
     if (last) throw last.error;
+    expect(stats.expiredSaves, '占有が切れた後の保存が起きている').toBeGreaterThan(0);
+    expect(stats.conflicts, '食い違いが起きている').toBeGreaterThan(0);
   }, 900000);
 
   it.skipIf(!REPLAY)('渡された手順の再生', async () => {
