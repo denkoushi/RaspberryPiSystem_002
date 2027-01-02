@@ -234,6 +234,19 @@ const pickImage = (model: Model, value: number) => {
   return all.length ? pick(all, value) : null;
 };
 
+/** 無い画像や変なパスを1回開き、応答の確かめを返す。 */
+const openBad = async (world: SystemWorld, url: string, name: string, auth: 'admin' | 'key' | 'none') => {
+  const out = await world.request(url, auth);
+  const told = `無い画像を開く ${url.slice(0, 80)}(${auth})`;
+  return () => {
+    // 既知の 500 は、階層つき・`..` を含むパス・長すぎる名前だけ。
+    const known = name.includes('/') || /\.\.|%2e%2e/i.test(name) || name.length > 255;
+    if (out.statusCode === 500 && known) countKnown(STORAGE_500);
+    else expect([400, 401, 403, 404, 414], `決まりN[無い物がエラーにならない]: ${told} ${out.statusCode}`).toContain(out.statusCode);
+    expect(out.body, `決まりS[応答に保存先の場所が出る]: ${told}`).not.toContain(world.root);
+  };
+};
+
 const kinds: Record<string, Kind<Model, SystemWorld>> = {
   save: {
     weight: 4,
@@ -291,17 +304,31 @@ const kinds: Record<string, Kind<Model, SystemWorld>> = {
   bad: {
     weight: 4,
     op: (world, _model, _terminal, v) => {
-      const url = `${pick(PREFIXES, v[0])}${pick(BAD_PATHS, v[1])}`;
+      const name = pick(BAD_PATHS, v[1]);
+      const url = `${pick(PREFIXES, v[0])}${name}`;
       const auth = pick(['admin', 'key', 'none'] as const, v[2]);
       const told = `無い画像を開く ${url.slice(0, 80)}(${auth})`;
       return op(told, async () => {
         const before = await world.snapshot();
-        const out = await world.request(url, auth);
+        const check = await openBad(world, url, name, auth);
         expect(await world.snapshot(), `決まりR[状態を見るだけで保存内容が変わる]: ${told}`).toEqual(before);
-        // 名前だけの無いファイルは 500 にしない。
-        if (out.statusCode === 500 && !PLAIN_PATHS.some((name) => url.endsWith(`/${name}`))) countKnown(STORAGE_500);
-        else expect([400, 401, 403, 404, 414], `決まりN[無い物がエラーにならない]: ${told} ${out.statusCode}`).toContain(out.statusCode);
-        expect(out.body, `決まりS[応答に保存先の場所が出る]: ${told}`).not.toContain(world.root);
+        check();
+        return ok;
+      }, () => 200, { solo: true });
+    },
+  },
+  // 決まった手順用。保存先1つ分の要求を続けて送り、全表の比較は前後の1回ずつにする。
+  badSweep: {
+    weight: 0,
+    op: (world, _model, _terminal, v) => {
+      const prefix = pick(PREFIXES, v[0]);
+      const told = `無い画像をまとめて開く ${prefix}`;
+      return op(told, async () => {
+        const before = await world.snapshot();
+        const checks = [];
+        for (const name of BAD_PATHS) checks.push(await openBad(world, `${prefix}${name}`, name, 'admin'));
+        expect(await world.snapshot(), `決まりR[状態を見るだけで保存内容が変わる]: ${told}`).toEqual(before);
+        checks.forEach((check) => check());
         return ok;
       }, () => 200, { solo: true });
     },
@@ -338,6 +365,8 @@ defineOperationSequences<Model, SystemWorld>({
   },
   open: openWorld as unknown as () => Promise<SystemWorld>,
   kinds,
+  // CI では決まった手順1件に80秒を超えるものがある。
+  fixedTimeout: 240_000,
   fixed: [
     { name: '状態を見る要求を一通り', steps: [['heartbeat', [0]], ...everyView] },
     {
@@ -348,7 +377,7 @@ defineOperationSequences<Model, SystemWorld>({
     },
     {
       name: '無い画像と変なパス',
-      steps: PREFIXES.flatMap((_, i) => BAD_PATHS.map((_path, j): [string, number[]] => ['bad', [0, i, j, 0]])),
+      steps: PREFIXES.map((_, i): [string, number[]] => ['badSweep', [0, i]]),
       known: [STORAGE_500],
     },
     { name: '同じ画像を同時に開く', steps: [['save', [0, 0, 1]], ['together', [0, 6, 0, 0, 6, 0, 0]]] },

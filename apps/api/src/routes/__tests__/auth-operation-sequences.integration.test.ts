@@ -22,7 +22,7 @@ import { defineOperationSequences, pick, type Kind, type Op, type Out, type Worl
 type Role = 'ADMIN' | 'MANAGER' | 'VIEWER';
 const ROLES: Role[] = ['ADMIN', 'MANAGER', 'VIEWER'];
 const COUNT = 3;
-const LIMIT = 10;
+let LIMIT = 0;
 const CODES = 3;
 
 type User = { role: Role; active: boolean; mfa: null | { gen: number; used: boolean[] }; fails: number };
@@ -59,6 +59,7 @@ async function openWorld() {
   const { registerErrorHandler } = await import('../../plugins/error-handler.js');
   const { registerAuthRoutes } = await import('../auth.js');
   const { createTestUser } = await import('./helpers.js');
+  ({ LOGIN_ATTEMPT_LIMIT: LIMIT } = await import('../../services/auth/login-limit-alert.js'));
 
   const app = Fastify();
   registerErrorHandler(app);
@@ -269,7 +270,7 @@ const kinds: Record<string, Kind<Model, AuthWorld>> = {
           m.tokens[handle] = { session: handle, gen: 0, mfa: true };
           // 失敗の回数は、成功が後なら消え、失敗が後なら残る。
           m.users[i]!.fails = (await world.db.authLoginAttempt.findUnique({ where: { username: world.users[i]!.username } }))?.count ?? 0;
-          expect(m.users[i]!.fails).toBeLessThanOrEqual(1);
+          expect(m.users[i]!.fails, `決まりA[失敗の回数が合わない]: 利用者${i}`).toBeLessThanOrEqual(1);
         },
       });
     },
@@ -510,7 +511,7 @@ defineOperationSequences<Model, AuthWorld>({
     {
       name: '権限変更の重なり',
       steps: [['login', [0, 0, 0, 0]], ['role', [0, 1, 1, 0, 0]], ['login', [0, 1, 0, 0]], ['together', [0, 6, 0, 1, 17, 1, 0, 2, 0]]],
-      known: [ROLE_RACE],
+      maybe: [ROLE_RACE],
     },
   ],
 });

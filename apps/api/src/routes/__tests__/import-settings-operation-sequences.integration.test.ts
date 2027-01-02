@@ -18,6 +18,8 @@ import multipart from '@fastify/multipart';
 import Fastify from 'fastify';
 import { expect, vi } from 'vitest';
 
+import { ASSEMBLY_PROCEDURE_GMAIL_SUBJECT } from '../../services/gmail/gmail-subject-reservation.policy.js';
+import { FKOJUNST_CSV_IMPORT_SCHEDULE_ID } from '../../services/imports/system-csv-import-schedule-builtin-rows.js';
 import { countKnown, defineOperationSequences, pick, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
 
 const PARTIAL = '社員と工具をまとめて取り込むと、工具の側で失敗しても社員の分は反映されたまま残る';
@@ -51,7 +53,6 @@ const SECRETS = ['opseq-secret-alpha-0001', 'opseq-secret-beta-0002', 'opseq-acc
 const CLIENT_SECRETS = SECRETS.slice(0, 2);
 const REDIRECT = 'http://opseq.invalid/api/gmail/oauth/callback';
 const SCHEDULE_IDS = ['opseq-imp-sch0', 'opseq-imp-sch1', 'opseq-imp-sch2'];
-const SYSTEM_SCHEDULE = 'csv-import-productionschedule-fkojunst';
 const PATTERN_TYPE = 'riggingGears';
 const PATTERNS = ['opseq 件名A', 'opseq 件名B', 'opseq 件名C'];
 const CONFIG_TYPES = ['machines', 'riggingGears'];
@@ -325,11 +326,16 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
             m.gmail = match;
             return;
           }
+          // 既知の不具合の形: 片方以上が成功し、残りは 500 で、結果は片方だけを反映したもの。
+          const oneSided = remove
+            ? [empty, applyGmail(empty, second), applyGmail(m.gmail, second)]
+            : [applyGmail(m.gmail, first), applyGmail(m.gmail, second)];
+          const statuses = out.body.statuses as number[];
+          const left = [...allowed, ...oneSided].find((g) => same(shown(g), actual));
+          expect(statuses.includes(200) && statuses.every((s) => s === 200 || s === 500) && !!left,
+            `決まりT[同時の保存の結果が違う]: ${told} ${statuses} ${JSON.stringify(actual)}`).toBe(true);
           countKnown(LOST_GMAIL);
-          m.gmail = {
-            ...actual,
-            clientSecret: CLIENT_SECRETS.find((secret) => actual.clientSecret?.endsWith(secret.slice(-4))),
-          };
+          m.gmail = left!;
         },
       });
     },
@@ -409,9 +415,9 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
   scheduleDelete: {
     weight: 2,
     op: (world, _model, _terminal, v) => {
-      const id = v[0]! % 5 === 0 ? SYSTEM_SCHEDULE : pick(SCHEDULE_IDS, v[1]);
+      const id = v[0]! % 5 === 0 ? FKOJUNST_CSV_IMPORT_SCHEDULE_ID : pick(SCHEDULE_IDS, v[1]);
       return op(`予約 ${id} を削除`, () => world.send('DELETE', `/imports/schedule/${id}`), (m) => {
-        if (id === SYSTEM_SCHEDULE) return 400;
+        if (id === FKOJUNST_CSV_IMPORT_SCHEDULE_ID) return 400;
         if (!m.schedules[id]) return 404;
         delete m.schedules[id];
         return 200;
@@ -436,8 +442,15 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
           const stored = ((await world.send('GET', '/imports/schedule')).body.schedules as any[]).map((s) => s.id);
           const kept = bodies.filter((b) => stored.includes(b.id));
           kept.forEach((b) => { m.schedules[b.id] = scheduleOf(b); });
-          if (kept.length < bodies.length) countKnown(LOST_SAVE);
-          else expect(out.body.statuses, `決まりT[同時の保存の応答が違う]: ${told}`).toEqual([200, 200]);
+          const statuses = out.body.statuses as number[];
+          if (kept.length === bodies.length) {
+            expect(statuses, `決まりT[同時の保存の応答が違う]: ${told}`).toEqual([200, 200]);
+            return;
+          }
+          // 既知の不具合の形: ちょうど1件が残り、応答は 200 か 500。
+          expect(kept.length === 1 && statuses.includes(200) && statuses.every((s) => s === 200 || s === 500),
+            `決まりT[同時の保存の結果が違う]: ${told} ${statuses} 残り${kept.length}件`).toBe(true);
+          countKnown(LOST_SAVE);
         },
       });
     },
@@ -445,10 +458,10 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
   patternCreate: {
     weight: 3,
     op: (world, _model, _terminal, v) => {
-      const pattern = v[0]! % 6 === 0 ? 'DocumentASM' : pick(PATTERNS, v[1]);
+      const pattern = v[0]! % 6 === 0 ? ASSEMBLY_PROCEDURE_GMAIL_SUBJECT : pick(PATTERNS, v[1]);
       const priority = v[2]! % 3;
       return op(`件名パターン ${pattern} を追加`, () => world.send('POST', '/csv-import-subject-patterns', { importType: PATTERN_TYPE, pattern, priority }), (m) => {
-        if (pattern === 'DocumentASM') return 400;
+        if (pattern === ASSEMBLY_PROCEDURE_GMAIL_SUBJECT) return 400;
         if (m.patterns.some((p) => p.pattern === pattern)) return 409;
         m.patterns.push({ type: PATTERN_TYPE, pattern, priority, enabled: true });
         return 201;
@@ -510,9 +523,10 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
         adopt: async (out, m) => {
           expect(out.body.deleted, `決まりH[応答が想定と違う]: ${told}`).toBe(200);
           const next = [...m.patterns].sort((a, b) => (a.pattern < b.pattern ? 1 : -1)).map((p, priority) => ({ ...p, priority }));
-          // 200 は並べ替えが先、400 は削除が先。それ以外は想定外の失敗。
+          // 200 は並べ替えが先、400 は削除が先。404（途中で対象が消えた）は既知の不具合。
           if (out.body.reordered === 200) m.patterns = next;
-          else if (out.body.reordered !== 400) countKnown(REORDER_RACE);
+          else if (out.body.reordered === 404) countKnown(REORDER_RACE);
+          else expect(out.body.reordered, `決まりH[応答が想定と違う]: ${told}`).toBe(400);
           m.patterns = m.patterns.filter((p) => p.pattern !== gone);
         },
       });
@@ -593,14 +607,22 @@ const kinds: Record<string, Kind<Model, ImportWorld>> = {
       return op(told, async () => {
         const csv = itemCsv(rows, false);
         const outs = await Promise.all([0, 1].map(() => world.upload('/imports/master/items', { file: csv })));
-        return { status: 200, body: { statuses: outs.map((o) => o.status).sort() }, headers: {} };
+        const failed = outs.filter((o) => o.status !== 200).map((o) => ({ status: o.status, body: o.body }));
+        return { status: 200, body: { succeeded: outs.length - failed.length, failed }, headers: {} };
       }, () => 200, {
         solo: true,
         once: true,
         adopt: async (out, m) => {
-          // 二重にならないことは読み直しが確かめる。少なくとも片方は成功する。
-          expect(out.body.statuses[0], `決まりH[応答が想定と違う]: ${told} ${out.body.statuses}`).toBe(200);
-          if (out.body.statuses[1] !== 200) countKnown(IMPORT_RACE);
+          // 二重にならないことは読み直しが確かめる。少なくとも片方は成功し、失敗は先に入った行との重なりだけが既知。
+          const failed = out.body.failed as Array<{ status: number; body: any }>;
+          expect(out.body.succeeded, `決まりH[応答が想定と違う]: ${told} ${JSON.stringify(failed)}`).toBeGreaterThanOrEqual(1);
+          if (failed.length) {
+            // 重なりの形は、一意制約の失敗か、同じ番号の行が持つタグを他の工具の物と見た失敗。
+            const overlap = /P2002|itemCode="([^"]+)"で使用されています。itemCode="\1"では/;
+            expect(failed.every((f) => f.status === 400 && (overlap.test(String(f.body?.message)) || f.body?.errorCode === 'P2002')),
+              `決まりH[応答が想定と違う]: ${told} ${JSON.stringify(failed)}`).toBe(true);
+            countKnown(IMPORT_RACE);
+          }
           rows.forEach(([code, item]) => { m.items[code] = { ...item }; });
         },
       });

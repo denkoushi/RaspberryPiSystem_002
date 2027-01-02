@@ -428,7 +428,7 @@ const kinds: Record<string, Kind<Model, W>> = {
             expect(out.status, '決まりH[無い番号の削除が成功した]').toBe(400);
             return;
           }
-          expect(out.status).toBe(200);
+          expect(out.status, '決まりH[削除が失敗した]').toBe(200);
           if (m.targets[at]!.spec !== seen[at]!.spec) countKnown(STALE_INDEX);
           m.targets.splice(at, 1);
         },
@@ -515,7 +515,8 @@ const kinds: Record<string, Kind<Model, W>> = {
         solo: true,
         send: async () => {
           const out = await world.send('POST', '/backup/restore', { backupPath: gone, preBackup: false, ...(kind === 'file' ? { destination: 'gone.txt' } : {}) });
-          if (out.status !== 500) return out;
+          // 既知の不具合は、ファイルが無いことをそのまま返す 500 だけ。
+          if (out.status !== 500 || !/ENOENT/.test(JSON.stringify(out.body))) return out;
           countKnown(MISSING_500);
           return { ...out, status: 404 };
         },

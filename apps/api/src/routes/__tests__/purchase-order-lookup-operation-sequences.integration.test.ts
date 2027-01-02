@@ -15,6 +15,7 @@ import { join } from 'node:path';
 import Fastify from 'fastify';
 import { expect } from 'vitest';
 
+import { normalizePurchaseFhinCdForScheduleLookup } from '../../services/purchase-order-lookup/purchase-fhincd-normalize.js';
 import { defineOperationSequences, pick, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
 
 type Line = { po: number; seiban: string; code: string; name: string; qty: number; status: string | null; at: number };
@@ -155,7 +156,7 @@ const kinds: Record<string, Kind<Model, LookupWorld>> = {
             seiban: r.seiban, name: r.purchasePartName, code: r.purchasePartCodeRaw, normalized: r.purchasePartCodeNormalized, qty: r.acceptedQuantity,
           }));
           const want = m.rows.filter((r) => r.po === i)
-            .map((r) => ({ seiban: r.seiban, name: r.name, code: r.code, normalized: r.code.replace(/\(.*\)/, ''), qty: r.qty }));
+            .map((r) => ({ seiban: r.seiban, name: r.name, code: r.code, normalized: normalizePurchaseFhinCdForScheduleLookup(r.code), qty: r.qty }));
           expect(sorted(seen), `決まりL[照会の行が違う]: 番号${i}`).toEqual(sorted(want));
         },
       } satisfies Op<Model>;
