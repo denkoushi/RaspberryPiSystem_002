@@ -61,6 +61,12 @@ AREAS = {
                       "torque-wrench-operation-sequences.integration.test.ts", "TORQUE_WRENCH_SEQUENCE_"),
     "procedure-board": ("手順づくり", "src/routes/__tests__/"
                         "procedure-board-operation-sequences.integration.test.ts", "PROCEDURE_BOARD_SEQUENCE_"),
+    "tag-desk": ("タグ管理", "src/routes/__tests__/"
+        "tag-desk-operation-sequences.integration.test.ts", "TAG_DESK_SEQUENCE_"),
+    "machines": ("加工機", "src/routes/__tests__/"
+        "machines-operation-sequences.integration.test.ts", "MACHINES_SEQUENCE_"),
+    "machine-signal": ("設備稼働", "src/routes/__tests__/"
+        "machine-signal-operation-sequences.integration.test.ts", "MACHINE_SIGNAL_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
