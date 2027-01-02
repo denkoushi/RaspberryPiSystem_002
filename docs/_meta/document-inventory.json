@@ -15,17 +15,17 @@
     ]
   },
   "summary": {
-    "documentCount": 886,
-    "totalLines": 205541,
-    "totalBytes": 18104506,
-    "withFrontmatter": 382,
-    "withStatus": 179,
-    "sourceOfTruthDeclared": 117,
+    "documentCount": 887,
+    "totalLines": 205668,
+    "totalBytes": 18113411,
+    "withFrontmatter": 383,
+    "withStatus": 180,
+    "sourceOfTruthDeclared": 118,
     "execPlanReferences": 57,
     "questionMarkCorruptionDocuments": 2,
     "replacementCharacterDocuments": 1,
     "longLineDocuments": 53,
-    "localLinkCount": 6137,
+    "localLinkCount": 6140,
     "brokenLocalLinkCount": 60,
     "documentsOver1000Lines": 29,
     "documentsOver3000Lines": 6,
@@ -22342,7 +22342,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 267,
+      "inboundCount": 268,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -44615,8 +44615,8 @@
     },
     {
       "path": "docs/runbooks/pc-merge-gate.md",
-      "lineCount": 44,
-      "byteSize": 4475,
+      "lineCount": 46,
+      "byteSize": 4639,
       "hasFrontmatter": false,
       "title": "自宅の PC からアプリの PR をマージする道具",
       "status": null,
@@ -44631,9 +44631,14 @@
           "href": "./pc-pi5-watch.md",
           "targetPath": "docs/runbooks/pc-pi5-watch.md",
           "exists": true
+        },
+        {
+          "href": "./pc-release.md",
+          "targetPath": "docs/runbooks/pc-release.md",
+          "exists": true
         }
       ],
-      "inboundCount": 1,
+      "inboundCount": 2,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -44651,6 +44656,32 @@
         {
           "href": "./mac-pi5-watchdog.md",
           "targetPath": "docs/runbooks/mac-pi5-watchdog.md",
+          "exists": true
+        }
+      ],
+      "inboundCount": 3,
+      "hasQuestionMarkCorruption": false,
+      "replacementCharacterCount": 0,
+      "longLines": [],
+      "referencesExecPlan": false
+    },
+    {
+      "path": "docs/runbooks/pc-release.md",
+      "lineCount": 125,
+      "byteSize": 8741,
+      "hasFrontmatter": true,
+      "title": "自宅の PC から業務用 Pi5 へ反映する",
+      "status": "active",
+      "source_of_truth": "docs/runbooks/pc-release.md",
+      "localLinks": [
+        {
+          "href": "../guides/deployment.md",
+          "targetPath": "docs/guides/deployment.md",
+          "exists": true
+        },
+        {
+          "href": "./pc-merge-gate.md",
+          "targetPath": "docs/runbooks/pc-merge-gate.md",
           "exists": true
         }
       ],

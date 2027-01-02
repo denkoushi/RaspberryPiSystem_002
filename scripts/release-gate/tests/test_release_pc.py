@@ -169,7 +169,7 @@ class ReleaseClientTest(Base):
                            'lastRetainedRun': {'runId': run_id, 'state': state}}}))
 
         def held():
-            return release.merge_hold.read(hold)['held']
+            return release.merge_hold.read(release.merge_hold.run_path(hold))['held']
 
         for state, code in (('succeeded', 0), ('failed', 1)):
             write(state)
@@ -183,8 +183,11 @@ class ReleaseClientTest(Base):
                 ([(1, b'')], 1, False),
                 ([(0, b''), (2, refused)], 2, False),
                 ([(0, b''), (0, started)], 0, False),
-                ([(0, b''), (2, unknown)], 2, True)):
+                ([(0, b''), (2, unknown)], 2, True),
+                ([(0, b''), (2, b'{"schemaVersion":1,"error":"unreachable"}')], 2, True),
+                ([(0, b''), (2, b'{"schemaVersion":1,"error":"internal_error"}')], 2, True)):
             write('succeeded')
+            release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
             results = [mock.Mock(returncode=rc, stdout=out) for rc, out in replies]
             with mock.patch.object(release.subprocess, 'run', side_effect=results):
                 self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], code)
@@ -192,3 +195,13 @@ class ReleaseClientTest(Base):
         with mock.patch.object(release.subprocess, 'run') as run:
             self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
             run.assert_not_called()
+        # run の途中で Mac が付けた印は、run が終わっても残る。
+        release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
+
+        def verify_fails(*args, **kwargs):
+            release.merge_hold.write(hold, True, datetime.now(timezone.utc))
+            return mock.Mock(returncode=1, stdout=b'')
+
+        with mock.patch.object(release.subprocess, 'run', side_effect=verify_fails):
+            self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 1)
+        self.assertTrue(release.merge_hold.read(hold)['held'])

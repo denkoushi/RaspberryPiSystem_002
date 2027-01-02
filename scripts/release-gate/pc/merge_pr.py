@@ -118,11 +118,12 @@ def pi5_reasons(status_path: Path, hold_path: Path, now: datetime) -> tuple[list
             reasons.append("本番の版が分からない (imageSha)")
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         reasons.append("Pi5 の状態が読めないか、ok でない")
-    hold = merge_hold.read(hold_path)
-    if hold and hold["held"]:
-        reasons.append(merge_hold.describe(hold, now))
-    elif hold and read_at and read_at <= hold["clearedAt"] + HOLD_SETTLE:
-        reasons.append("Pi5 の状態が、反映の準備中の印を外した時刻より後でない")
+    for path, label in ((hold_path, ""), (merge_hold.run_path(hold_path), "PC の反映: ")):
+        hold = merge_hold.read(path)
+        if hold and hold["held"]:
+            reasons.append(label + merge_hold.describe(hold, now))
+        elif hold and read_at and read_at <= hold["clearedAt"] + HOLD_SETTLE:
+            reasons.append(label + "Pi5 の状態が、反映の準備中の印を外した時刻より後でない")
     return reasons, image_sha
 
 

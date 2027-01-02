@@ -22,11 +22,17 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import merge_hold
+from merge_pr import STATUS_PATH
 
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
 ALIASES = {"verify": "pi5-verify", "start": "pi5-release"}
-STATUS = Path("/var/lib/pi5-watch/status.json")
+# 始まっていないと分かる理由。ほかの返事(届かない、内部の失敗など)では印を残す。
+NOT_STARTED = frozenset((
+    "bad_config", "busy", "checkout_failed", "checks_not_passed", "checks_unreadable", "command_not_allowed",
+    "current_unknown", "dirty_checkout", "fetch_failed", "invalid_request", "not_forward", "not_main_tip",
+    "not_verified", "release_running", "release_unknown", "request_timeout", "request_too_large", "start_failed",
+    "stopped", "unsupported_version", "verification_expired"))
 
 
 def sha_argument(value: str) -> str:
@@ -39,7 +45,7 @@ def finished(path: Path, run_id: str) -> tuple[str, object] | None:
     """("succeeded"|"failed", running image SHA) once the started run is over, else None."""
     try:
         document = json.loads(path.read_text())
-        read_at = datetime.strptime(document["readAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        read_at = merge_hold.parse_time(document["readAt"])
         status = document["status"]
         last = status["lastRetainedRun"]
         if (document["ok"] is not True or (datetime.now(timezone.utc) - read_at).total_seconds() >= 300
@@ -75,12 +81,14 @@ def ask(ssh: Sequence[str], action: str, sha: str, **output: object) -> subproce
 
 def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval: float, hold: Path) -> int:
     # 確かめている間に main が進むと Pi5 が断るので、その間の PC からのマージを止める。
+    own = merge_hold.run_path(hold)
     with merge_hold.locked(hold):
-        state = merge_hold.read(hold)
-        if state and state["held"]:
-            print(merge_hold.describe(state, datetime.now(timezone.utc)), file=sys.stderr)
-            return 2
-        merge_hold.write(hold, True, datetime.now(timezone.utc))
+        for path in (hold, own):
+            state = merge_hold.read(path)
+            if state and state["held"]:
+                print(merge_hold.describe(state, datetime.now(timezone.utc)), file=sys.stderr)
+                return 2
+        merge_hold.write(own, True, datetime.now(timezone.utc))
     keep = False
     try:
         code = ask(ssh, "verify", sha).returncode
@@ -94,20 +102,20 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         except ValueError:
             reply = {}
         if started.returncode != 0 or "runId" not in reply:
-            keep = reply.get("error") in (None, "start_unknown", "invalid_response")
+            keep = reply.get("error") not in NOT_STARTED
             return 2
         result = wait(status, sha, reply["runId"], timeout, interval)
         keep = result is None
         return 1 if result is None else result
     finally:
         if keep:
-            print("merge hold is kept; check Pi5, then: merge_hold.py clear", file=sys.stderr)
+            print("merge hold is kept; check Pi5, then: merge_hold.py clear --run", file=sys.stderr)
         else:
             with merge_hold.locked(hold):
-                merge_hold.write(hold, False, datetime.now(timezone.utc))
+                merge_hold.write(own, False, datetime.now(timezone.utc))
 
 
-def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS, interval: float = 30,
+def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS_PATH, interval: float = 30,
          hold: Path | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("action", choices=("run", "verify", "start", "wait"))

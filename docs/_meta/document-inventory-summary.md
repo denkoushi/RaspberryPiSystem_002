@@ -11,17 +11,17 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 
 | Metric | Count |
 |--------|------:|
-| Documents | 886 |
-| Total lines | 205541 |
-| Total bytes | 18104506 |
-| With frontmatter | 382 |
-| With status | 179 |
-| source_of_truth declared | 117 |
+| Documents | 887 |
+| Total lines | 205668 |
+| Total bytes | 18113411 |
+| With frontmatter | 383 |
+| With status | 180 |
+| source_of_truth declared | 118 |
 | References to EXEC_PLAN.md | 57 |
 | Question-mark corruption documents | 2 |
 | Replacement-character documents | 1 |
 | Long-line documents | 53 |
-| Local links | 6137 |
+| Local links | 6140 |
 | Broken local links | 60 |
 | Documents over 1,000 lines | 29 |
 | Documents over 3,000 lines | 6 |
