@@ -750,17 +750,24 @@ it.each(['overrides', 'placements'] as const)('keeps read-only values that the %
   for (const scope of [base, other]) expect(bases[scopeKey(scope)].items[0]).toMatchObject({ ...read, ...saved });
 });
 
-it('does not let a placement renumber a lane ahead of an unsent pin in it', async () => {
+it('sends pins and placements in the order they were made, whatever their lanes', async () => {
   const box = create();
-  const board = { ...base.board, items: ['a', 'b', 'c'].map(itemId => ({ itemId, itemRevision: 'r1', version: 1, effectiveResourceCd: 'x' })) } as unknown as Confirmed['board'];
+  const board = { ...base.board, items: [['a', 'x'], ['b', 'y'], ['c', 'y'], ['d', 'z']].map(([itemId, effectiveResourceCd]) =>
+    ({ itemId, itemRevision: 'r1', version: 1, effectiveResourceCd })) } as unknown as Confirmed['board'];
   const ref = (itemId: string) => ({ itemId, itemRevision: 'r1', overrideVersion: 1 });
-  await box.enqueue({ ...base, board, targetIds: ['a'], operationType: 'pins', payload: { sourceRevision: 'v1', items: [ref('a')], pinned: true } });
+  const pin = (itemId: string) => box.enqueue({ ...base, board, targetIds: [itemId], operationType: 'pins', payload: { sourceRevision: 'v1', items: [ref(itemId)], pinned: true } });
+  await pin('a');
   await box.enqueue({ ...base, board, targetIds: ['b'], operationType: 'placements',
-    payload: { placements: [{ resourceCd: 'x', after: null, before: 'c', items: [{ ...ref('b'), expectedMountedResourceCd: null }] }] } });
-  send.mockRejectedValue({ response: { status: 503 } });
+    payload: { placements: [{ resourceCd: 'y', after: 'c', before: null, items: [{ ...ref('b'), expectedMountedResourceCd: null }] }] } });
+  await pin('d');
+  send.mockRejectedValueOnce(new Error('lost'));
   await box.replay();
   await box.replay();
-  expect(send.mock.calls.map(([op]) => op.operationType)).toEqual(['pins']);
+  expect(send.mock.calls.map(([op]) => op.targetIds[0])).toEqual(['a']);
+  vi.setSystemTime(Date.now() + 60_000);
+  send.mockImplementation(async op => ({ sourceRevision: 'v2', items: [{ itemId: op.targetIds[0], itemRevision: 'r2', version: 2 }] }));
+  await box.replay();
+  expect(send.mock.calls.map(([op]) => op.targetIds[0])).toEqual(['a', 'a', 'b', 'd']);
 });
 
 it('advances test-bar revisions shifted solely by a preceding relative reorder in a mixed lane', async () => {
