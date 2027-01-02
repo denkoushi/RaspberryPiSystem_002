@@ -34,7 +34,7 @@
     {"name": "ポータル・端末管理（クライアント端末・キオスク表示設定）", "routes": ["/kiosk/portal", "/admin/clients", "/admin/kiosk-settings"], "apis": ["registerClientRoutes", "registerKioskRoutes", "registerKioskSettingsRoutes", "registerKioskPortalCardsRoute", "registerKioskInitialRoute", "registerKioskConfigRoute", "registerKioskSitesRoute", "registerKioskSupportRoute", "registerKioskInquiryRoutes", "registerKioskPowerRoute"], "area": null, "e2e": ["kiosk.spec.ts"], "scenarios": ["admin-review.mjs", "admin-signage-review.mjs", "narrow-screen-navigation.mjs"]},
     {"name": "ログイン・セキュリティ", "routes": ["/login", "/admin/security"], "apis": ["registerAuthRoutes"], "area": null, "e2e": ["auth.spec.ts", "smoke/mfa-remember-smoke.spec.ts"], "scenarios": []},
     {"name": "AI・監視カメラ（DGXリソース・LocalLLM・写真）", "routes": ["/admin/tools/dgx-resource", "/admin/local-llm", "/admin/placement-photos", "/admin/watch-camera", "/admin/photo-loan-label-reviews", "/admin/photo-gallery-seed"], "apis": ["registerHermesKnowledgeRoutes", "registerWatchCameraRoutes"], "area": null, "e2e": [], "scenarios": ["admin-signage-review.mjs"]},
-    {"name": "システム共通（ダッシュボード・基盤）", "routes": ["/admin"], "apis": ["registerSystemRoutes", "registerUiEventsRoutes", "registerStorageRoutes"], "area": null, "e2e": ["admin.spec.ts", "auth.spec.ts"], "scenarios": ["admin-signage-review.mjs"]}
+    {"name": "システム共通（ダッシュボード・基盤）", "routes": ["/admin"], "apis": ["registerSystemRoutes", "registerUiEventsRoutes", "registerStorageRoutes"], "area": null, "e2e": ["admin.spec.ts", "auth.spec.ts"], "scenarios": ["all-screens-review.mjs", "admin-signage-review.mjs"]}
   ],
   "excluded": {
     "e2e": {
