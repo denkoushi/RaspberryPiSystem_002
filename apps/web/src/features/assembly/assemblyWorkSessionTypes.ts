@@ -40,6 +40,8 @@ export type AssemblyTorqueRecordDto = {
   areaName: string;
   /** 上限超えの NG が続き、エリアやり直しが要る記録か(記録した時の応答の requiresAreaRestart と同じ判定)。 */
   requiresAreaRestart?: boolean;
+  /** 進行中の作業で、エリアやり直しより前の記録(締付済みに数えない)。判定は API 側。 */
+  supersededByAreaRestart?: boolean;
 };
 
 export type AssemblyCheckRecordDto = {

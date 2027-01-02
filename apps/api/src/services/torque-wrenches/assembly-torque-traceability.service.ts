@@ -19,6 +19,7 @@ import {
   recordRequiresAreaRestart,
   UPPER_LIMIT_NG_AREA_RESTART_THRESHOLD
 } from './torque-upper-limit-ng.policy.js';
+import { acceptedOkRecords } from '../assembly/assembly-area-restart.policy.js';
 import {
   TorqueWrenchEligibilityPolicy,
   torqueConditionFingerprint
@@ -109,11 +110,7 @@ function nextBoltInArea(session: AssemblyWorkSessionDetail, boltId: string): { a
 }
 
 function isAllCompleteAfter(session: AssemblyWorkSessionDetail, newlyAcceptedBoltId?: string): boolean {
-  const accepted = new Set(
-    session.torqueRecords
-      .filter((record) => record.accepted && record.judgement === 'OK')
-      .map((record) => record.templateBoltId)
-  );
+  const accepted = new Set(acceptedOkRecords(session).map((record) => record.templateBoltId));
   if (newlyAcceptedBoltId) accepted.add(newlyAcceptedBoltId);
   return session.template.areas.flatMap((area) => area.bolts).every((bolt) => accepted.has(bolt.id));
 }

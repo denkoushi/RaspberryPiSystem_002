@@ -596,6 +596,7 @@ export function sessionCheckItemsToCanvas(
 export const latestStatusByBolt = (session: AssemblyWorkSessionDto): Map<string, AssemblyCanvasBolt['status']> => {
   const map = new Map<string, AssemblyCanvasBolt['status']>();
   for (const record of session.torqueRecords) {
+    if (record.supersededByAreaRestart) continue;
     if (record.judgement === 'ok' && record.accepted) map.set(record.templateBoltId, 'ok');
     else if (record.judgement === 'ng') map.set(record.templateBoltId, 'ng');
   }
