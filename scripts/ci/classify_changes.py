@@ -386,6 +386,21 @@ def is_planning_board_contract_file(path: str) -> bool:
     )
 
 
+def is_document_path(path: str) -> bool:
+    """Whether a path is documentation only (also used by the PC merge gate)."""
+    normalized = _normalize_path(path)
+    # The operation guide is an image input, and the SOP preview feeds kiosk_sop.
+    if _has_prefix(normalized, KIOSK_OPERATION_GUIDE_PREFIX):
+        return False
+    if normalized == "docs/design-previews/kiosk-inspection-drawing-edit-existing-sop.html":
+        return False
+    return (
+        normalized == ".github/BRANCH_PROTECTION_SETUP.md"
+        or _has_prefix(normalized, "docs")
+        or ("/" not in normalized and normalized.lower().endswith(".md"))
+    )
+
+
 def _base_categories_for_path(path: str) -> frozenset[str] | None:
     """Return categories for a known path, or ``None`` for an unknown path."""
     normalized = _normalize_path(path)
@@ -435,11 +450,7 @@ def _base_categories_for_path(path: str) -> frozenset[str] | None:
         return frozenset({"repo_policy", "api", "docker_security"})
     if normalized == "docs/design-previews/kiosk-inspection-drawing-edit-existing-sop.html":
         return frozenset({"repo_policy", "kiosk_sop"})
-    if normalized == ".github/BRANCH_PROTECTION_SETUP.md" or _has_prefix(
-        normalized, "docs"
-    ) or (
-        "/" not in normalized and normalized.lower().endswith(".md")
-    ):
+    if is_document_path(normalized):
         return frozenset({"repo_policy"})
 
     if _has_prefix(normalized, "apps/api/prisma/migrations"):
