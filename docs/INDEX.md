@@ -83,6 +83,7 @@
 - **自宅の PC から業務用 Pi5 の反映の状態と健康確認を読む**(読むだけ): [Runbook](./runbooks/pc-pi5-watch.md)
 - **自宅の PC からアプリの PR をマージする道具**(切り替えの日まで `merge` は使わない): [Runbook](./runbooks/pc-merge-gate.md)
 - **自宅の PC から業務用 Pi5 へ反映する**(検証場の3本→反映→版の確認。設置は Mac): [Runbook](./runbooks/pc-release.md)
+- **自宅の PC から Pi5 経由で DeepSeek に質問する**(質問だけ。設置は Mac): [Runbook](./runbooks/pc-ask-deepseek.md)
 - **お問い合わせを端末で受けて返信**: 指定した端末の丸ボタンが未読でオレンジになり、社員証タッチで読んで返信できる。**正本**: [Runbook](./runbooks/kiosk-inquiry-inbox.md)
 
 ### Deployワークフロー安全短縮 Phase 1–2（2026-07-29 · Phase 2実装済み）

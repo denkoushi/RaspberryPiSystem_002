@@ -68,7 +68,7 @@ cd <写し> && sudo runuser -u U -- env -i HOME=/home/U USER=U LOGNAME=U LANG=C.
 
 ### 1. Pi5
 
-1. `scripts/release-gate/pi5/` の3つを `/usr/local/lib/release-gate/` に `root:root 0644` で置く(フォルダは `0755`)。
+1. `scripts/release-gate/pi5/` の `release_gate_entry.py`、`read_image_sha.py`、`start_release.py` の3つを `/usr/local/lib/release-gate/` に `root:root 0644` で置く(フォルダは `0755`)。
 2. `/etc/release-gate/release.json`(`root:root 0644`、フォルダ `0755`):
 
 ```json
