@@ -168,7 +168,10 @@ describe('KioskItemInventorySettingsPage', () => {
     verify.mockResolvedValue({ success: true });
     renderPage();
     press('パスワードのテンキー', '2520');
-    fireEvent.change(await screen.findByLabelText('アイテム名'), { target: { value: '入力中の治具' } });
+    const name = await screen.findByLabelText('アイテム名');
+    // The screen stores the initial draft in an effect; typing before it runs gets overwritten.
+    await act(async () => {});
+    fireEvent.change(name, { target: { value: '入力中の治具' } });
     fireEvent.change(screen.getByLabelText('型式'), { target: { value: 'M-12' } });
     fireEvent.click(screen.getByRole('tab', { name: 'アイテム編集' }));
     expect(screen.queryByLabelText('アイテム名')).not.toBeInTheDocument();
