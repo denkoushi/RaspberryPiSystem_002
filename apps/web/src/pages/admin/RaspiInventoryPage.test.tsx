@@ -280,7 +280,24 @@ describe('RaspiInventoryPage response shapes', () => {
       expect(correctionButton).toBeEnabled();
       expect(correctionButton).toHaveClass('bg-sky-600');
       fireEvent.click(correctionButton);
-      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0 }));
+      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0, expectedBeforeQuantity: 4 }));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('shows the server conflict error when stock changed after the page loaded', async () => {
+    const correction = mutations.correction.mutateAsync;
+    correction.mockClear();
+    correction.mockRejectedValueOnce({ response: { status: 409, data: { message: '在庫が変わりました。もう一度数えてください' } } });
+    arrange();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('修正後在庫'), { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('在庫が変わりました。もう一度数えてください'));
+      expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 });
     } finally {
       confirm.mockRestore();
     }

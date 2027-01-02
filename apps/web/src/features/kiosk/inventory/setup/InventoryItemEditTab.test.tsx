@@ -155,6 +155,56 @@ describe('InventoryItemEditTab', () => {
     expect(screen.queryByRole('button', { name: '数が合わないときは直す' })).not.toBeInTheDocument();
   });
 
+  it('reuses the restock idempotency key on retry and resets it on success, quantity change, or item switch', async () => {
+    render(<InventoryItemEditTab accessPassword="2520" />);
+    const nav = within(screen.getByRole('navigation', { name: 'アイテム一覧' }));
+    fireEvent.click(nav.getByRole('button', { name: /治具A/ }));
+    const places = within(screen.getByRole('region', { name: '置き場所' }));
+    const restockInput = places.getByLabelText('補充');
+    const restockForm = within(restockInput.closest('form')!);
+    const submit = () => act(async () => { fireEvent.click(restockForm.getByRole('button', { name: '補充' })); });
+
+    // Failure followed by retry with the same quantity reuses the same key.
+    mutations.restock.mutateAsync.mockRejectedValueOnce(new Error('通信が切れました'));
+    fireEvent.change(restockInput, { target: { value: '3' } });
+    await submit();
+    const firstKey = mutations.restock.mutateAsync.mock.calls[0]?.[0]?.idempotencyKey;
+    expect(firstKey).toEqual(expect.any(String));
+
+    await submit();
+    expect(mutations.restock.mutateAsync.mock.calls[1]?.[0]).toEqual({ id: 'comp-1', quantity: 3, idempotencyKey: firstKey });
+
+    // After success, submitting the same quantity uses a fresh key.
+    fireEvent.change(restockInput, { target: { value: '3' } });
+    await submit();
+    const afterSuccessKey = mutations.restock.mutateAsync.mock.calls[2]?.[0]?.idempotencyKey;
+    expect(afterSuccessKey).not.toBe(firstKey);
+
+    // Changing the quantity after failure resets the key (even if stepped back to the same number).
+    mutations.restock.mutateAsync.mockRejectedValueOnce(new Error('通信が切れました'));
+    fireEvent.change(restockInput, { target: { value: '4' } });
+    await submit();
+    const failedKey = mutations.restock.mutateAsync.mock.calls[3]?.[0]?.idempotencyKey;
+    fireEvent.click(restockForm.getByRole('button', { name: '1増やす' }));
+    fireEvent.click(restockForm.getByRole('button', { name: '1減らす' }));
+    await submit();
+    const afterChangeKey = mutations.restock.mutateAsync.mock.calls[4]?.[0]?.idempotencyKey;
+    expect(afterChangeKey).not.toBe(failedKey);
+
+    // Switching to another item and back resets the key.
+    mutations.restock.mutateAsync.mockRejectedValueOnce(new Error('通信が切れました'));
+    fireEvent.change(restockInput, { target: { value: '2' } });
+    await submit();
+    const beforeSwitchKey = mutations.restock.mutateAsync.mock.calls[5]?.[0]?.idempotencyKey;
+    fireEvent.click(nav.getByRole('button', { name: /ItemlistRaspi 7/ }));
+    fireEvent.click(nav.getByRole('button', { name: /治具A/ }));
+    const reopenedInput = within(screen.getByRole('region', { name: '置き場所' })).getByLabelText('補充');
+    fireEvent.change(reopenedInput, { target: { value: '2' } });
+    await act(async () => { fireEvent.click(within(reopenedInput.closest('form')!).getByRole('button', { name: '補充' })); });
+    const afterSwitchKey = mutations.restock.mutateAsync.mock.calls[6]?.[0]?.idempotencyKey;
+    expect(afterSwitchKey).not.toBe(beforeSwitchKey);
+  });
+
   it.each([null, 4, 5, 6])('allows ordered only at or below threshold %s and clears a saved threshold', async point => {
     const original = vi.mocked(useInventoryItems).getMockImplementation()!;
     const data = original().data!;
