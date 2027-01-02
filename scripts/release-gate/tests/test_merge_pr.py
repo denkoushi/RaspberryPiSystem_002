@@ -129,6 +129,23 @@ class MergePrTest(unittest.TestCase):
         with open(lock, 'a') as stream:
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 終われば外れる
 
+    def test_checks_everything_after_taking_the_lock(self):
+        lock = Path(f'{self.hold_path}.lock')
+        unlocked = []
+
+        def run(argv):
+            with open(lock, 'a') as stream:
+                try:
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    unlocked.append(argv)
+                except BlockingIOError:
+                    pass
+            return self.fake(argv)
+        lock.touch()
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(['merge', '12'], run, self.status_path, self.hold_path, lambda: NOW), 0)
+        self.assertEqual(unlocked, [])
+
     def test_status_path_matches_the_service_that_writes_it(self):
         service = (ROOT / 'pc/systemd/pi5-status@.service').read_text()
         self.assertIn(f' --output {gate.STATUS_PATH}\n', service)

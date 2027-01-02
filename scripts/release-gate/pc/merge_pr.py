@@ -6,6 +6,7 @@ Anything that cannot be read or understood is a reason to refuse.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import re
 import subprocess
@@ -191,14 +192,16 @@ def main(argv: list[str], run: Runner = run_command, status_path: Path = STATUS_
     parser.add_argument("number", type=int)
     args = parser.parse_args(argv)
     hold_path = hold_path or merge_hold.default_path()
-    reasons, sha = evaluate(args.number, run, status_path, hold_path, clock())
-    if reasons or sha is None:
-        return refuse(reasons)
-    if args.command == "check":
-        print(f"全部の条件を満たす (head {sha})")
-        return 0
     # ロックを持つ間、反映の準備中の印は付かない(Mac の set はマージの終了を待つ)。
-    with merge_hold.locked(hold_path):
+    # ロックを待つ間に main が進むことがあるので、全部の確かめはロックを取ってから行う。
+    lock = merge_hold.locked(hold_path) if args.command == "merge" else contextlib.nullcontext()
+    with lock:
+        reasons, sha = evaluate(args.number, run, status_path, hold_path, clock())
+        if reasons or sha is None:
+            return refuse(reasons)
+        if args.command == "check":
+            print(f"全部の条件を満たす (head {sha})")
+            return 0
         # 確かめている間に反映が始まることがあるので、直前にもう一度見る。
         reasons = pi5_reasons(status_path, hold_path, clock())[0]
         if reasons:

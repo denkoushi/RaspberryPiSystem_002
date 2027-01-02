@@ -59,13 +59,18 @@ class UpdateAllClientsHoldTest(unittest.TestCase):
 
     def test_holds_around_release_and_keeps_its_exit_code(self):
         self.configure('pc-name\n')
-        for extra, code in (({}, 0), ({'RELEASE_EXIT': '7'}, 7), ({'SSH_EXIT': '255'}, 0),
-                            ({'SSH_EXIT': '255', 'RELEASE_EXIT': '3'}, 3)):
+        for extra, code in (({}, 0), ({'RELEASE_EXIT': '7'}, 7)):
             with self.subTest(extra=extra):
                 result, lines = self.release('main', 'inv.yml', '--limit', 'a b', **extra)
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assert_held_around_release(lines)
-                self.assertEqual('[WARN]' in result.stderr, 'SSH_EXIT' in extra)
+
+    def test_does_not_release_when_the_hold_cannot_be_set(self):
+        self.configure('pc-name\n')
+        result, lines = self.release('main', SSH_EXIT='255')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual([line.split()[-1] for line in lines], ['set', 'clear'], lines)
+        self.assertIn('[ERROR]', result.stderr)
 
     def test_interrupt_still_clears(self):
         self.configure('pc-name')  # 改行なしでも読む
@@ -90,9 +95,9 @@ class UpdateAllClientsHoldTest(unittest.TestCase):
         for name in ('', '-oProxyCommand=x', 'a b', 'a;b', '$(id)'):
             with self.subTest(name=name):
                 self.configure(name + '\n')
-                result, lines = self.release('main', RELEASE_EXIT='4')
-                self.assertEqual((result.returncode, lines), (4, ['python3 main']))
-                self.assertIn('[WARN]', result.stderr)
+                result, lines = self.release('main')
+                self.assertEqual((result.returncode, lines), (1, []))
+                self.assertIn('[ERROR]', result.stderr)
 
 
 if __name__ == '__main__':
