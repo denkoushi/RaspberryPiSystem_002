@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_APP, readRoutes } from './coverage.mjs';
-import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl } from './all-screens.mjs';
+import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl, SITE_CANNOT, splitFailures } from './all-screens.mjs';
 
 const ok = { expected: '/a', actual: '/a', text: '在庫', mainBlank: false, media: 1, alerts: [], problems: [] };
 
@@ -45,4 +45,11 @@ test('画面が自分で取り消した縮小画像だけを、失敗から外�
   assert.equal(cancelledByScreen(thumb, 'net::ERR_ABORTED'), true);
   assert.equal(cancelledByScreen(thumb, 'net::ERR_CONNECTION_REFUSED'), false);
   assert.equal(cancelledByScreen('/api/signage/schedules', 'net::ERR_ABORTED'), false);
+});
+
+test('検証場で確かめられない画面は、不合格と分けて数える(行き先の表にある画面だけ書ける)', () => {
+  const paths = new Set(SCREENS.map((s) => s.path));
+  assert.deepEqual(Object.keys(SITE_CANNOT).filter((p) => !paths.has(p)), []);
+  const results = [{ screen: '/a', reasons: ['白い画面'] }, { screen: '/b', reasons: ['白い画面'] }, { screen: '/c', reasons: [] }];
+  assert.deepEqual(splitFailures(results, { '/b': 'x', '/c': 'y' }), { failed: [results[0]], unverifiable: [results[1], results[2]] });
 });

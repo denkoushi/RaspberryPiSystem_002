@@ -1,9 +1,10 @@
 // site.sh [--site N] run all-screens-review [道の一部 …]
 // 総点検の順番4・1段目: 全部の画面を順に開く(開くだけ)。エラー表示・通信の失敗・白い画面が1つでもあれば不合格。
+// 検証場では確かめられない画面(all-screens.mjs の SITE_CANNOT)は、名前を出して合否に数えない。
 // 画面ごとの「開くまでの秒」と通信の回数は screens.json に残す。引数を付けると、その文字を含む道だけ開く。
 import fs from 'node:fs';
 import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
-import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl } from '../all-screens.mjs';
+import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl, SITE_CANNOT, splitFailures } from '../all-screens.mjs';
 import { closeAll, closeOpen, finish, openAdmin, openDevice, OUT, sql, step } from './lib.mjs';
 
 const TIMEOUT_MS = 30_000;
@@ -106,7 +107,9 @@ try {
   for (const screen of screens) {
     let url;
     let row;
-    // 行き先を決める(端末を替えて、要れば実在の ID を取る)。ここで落ちたら不合格
+    // 行き先を決める(端末を替えて、要れば実在の ID を取る)。ここで落ちたら不合格。
+    // 端末の起動とログインの失敗は、確かめられない画面でも不合格にする
+    let prepared = false;
     const ready = async () => {
       if (dev?.name !== screen.dev) {
         await closeOpen();
@@ -118,6 +121,7 @@ try {
         await openAdmin(dev, '/admin/clients', dev.page.getByRole('heading', { name: 'クライアント端末' }));
         loggedIn = true;
       }
+      prepared = true;
       row = screen.ids ? await idsFor(dev, screen.ids) : undefined;
       url = screen.ids?.use && !row ? null : screenUrl(screen.path, row, screen.ids?.use);
     };
@@ -138,19 +142,21 @@ try {
         result = await visit(dev, url, screen.ids?.use === 'state' ? row : undefined, screen.movesTo);
       } catch (e) {
         record({ opened: false, reasons: [String(e?.message ?? e).split('\n')[0]] });
+        if (SITE_CANNOT[screen.path] && prepared) return;
         throw e;
       }
       record({ opened: true, ...result });
       console.log(`     ${result.seconds}s 通信 ${result.requests} 回(API ${result.apiRequests}) ${screen.path}`);
-      if (result.reasons.length) throw new Error(result.reasons.slice(0, 4).join(' / ')); // 画像は step が fail-<番号>-<端末>.png に残す
+      if (result.reasons.length && !SITE_CANNOT[screen.path]) throw new Error(result.reasons.slice(0, 4).join(' / ')); // 画像は step が fail-<番号>-<端末>.png に残す
     });
   }
 } finally {
   save();
   await closeAll();
 }
-const failed = results.filter((r) => r.reasons.length);
-console.log(`開いた画面 ${results.filter((r) => r.opened).length}(表 ${SCREENS.length})、うち不合格 ${failed.length}、開けなかった(データなし) ${noData.length}`);
+const { failed, unverifiable } = splitFailures(results);
+console.log(`開いた画面 ${results.filter((r) => r.opened).length}(表 ${SCREENS.length})、うち不合格 ${failed.length}、開けなかった(データなし) ${noData.length}、検証場では確かめられない ${unverifiable.length}`);
 for (const r of failed) console.log(`  不合格 ${r.screen}: ${r.reasons.join(' / ')}`);
+for (const r of unverifiable) console.log(`  確かめられない ${r.screen}(${SITE_CANNOT[r.screen]}): ${r.reasons.join(' / ') || '理由は出ていない'}`);
 for (const s of noData) console.log(`  データなし ${s}`);
 finish('all-screens-review');
