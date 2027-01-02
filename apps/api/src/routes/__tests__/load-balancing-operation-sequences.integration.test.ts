@@ -15,13 +15,13 @@ import { isDeepStrictEqual } from 'node:util';
 import Fastify from 'fastify';
 
 import { countKnown, defineOperationSequences, pick, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
+import { WORK_CALENDAR_MODES } from '../../services/production-schedule/load-balancing/work-calendar-policy.js';
 
 const STALE_OUTSOURCE = '決まりS[古い画面からの外注の設定の保存が、他の端末の保存を上書きする]';
 const SPLIT_REPLACE = '決まりP3[同じ設定の置き換え保存が同時に届くと、混ざるか片方が失敗する]';
 
 const MONTHS = ['2027-01', '2027-02'];
 const CODES = ['r1', 'R2', ' r3 '];
-const MODES = ['weekdays', 'calendar_days'];
 
 type Vendor = {
   id: string; name: string; priority: number; monthlyCapacityMinutes: number | null;
@@ -47,14 +47,22 @@ function replace(
   items: Array<[string, Record<string, unknown>]>, valid: boolean
 ): Op<Model> {
   let status = 200;
+  let before: Table = {};
   const remove = (m: Model) => {
     status = valid && new Set(items.map(([key]) => key)).size === items.length ? 200 : 400;
-    if (status === 200) m.tables[table] = {};
+    if (status === 200) {
+      before = m.tables[table]!;
+      m.tables[table] = {};
+    }
     return status;
   };
   const insert = (m: Model) => {
     if (status !== 200) return status;
-    if (items.some(([key]) => key in m.tables[table]!)) return 400;
+    if (items.some(([key]) => key in m.tables[table]!)) {
+      // 入れる側が失敗すると、消した行も元に戻る。間に他の端末が入れた行は残る。
+      m.tables[table] = { ...before, ...m.tables[table] };
+      return 400;
+    }
     for (const [key, item] of items) m.tables[table]![key] = item;
     return 200;
   };
@@ -163,7 +171,7 @@ const kinds: Record<string, K> = {
   } },
   calendars: { weight: 2, op: (w, _m, _t, v) => {
     const codes = chosenCodes(v);
-    const items = codes.map((resourceCd, i) => ({ resourceCd, workCalendarMode: pick(MODES, (v[2] ?? 0) + i) }));
+    const items = codes.map((resourceCd, i) => ({ resourceCd, workCalendarMode: pick(WORK_CALENDAR_MODES, (v[2] ?? 0) + i) }));
     return replace(w, `稼働カレンダーを保存(${codes.join()})`, '/load-balancing/work-calendars', { items }, 'calendars',
       dedupeLast(items.map((x) => [code(x.resourceCd), { resourceCd: code(x.resourceCd), workCalendarMode: x.workCalendarMode }])), true);
   } },

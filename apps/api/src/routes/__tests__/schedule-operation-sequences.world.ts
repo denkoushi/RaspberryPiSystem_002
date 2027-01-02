@@ -8,6 +8,7 @@ import { randomUUID } from 'node:crypto';
 import Fastify, { type FastifyInstance } from 'fastify';
 
 import { countKnown, pick, type Kind, type Out, type World } from './operation-sequence-harness.js';
+import { PROCESSING_TYPES } from '../kiosk/production-schedule/shared.js';
 
 /** 部品の処理を消しても、行の側に残った処理が有効になる。 */
 export const REMAINING_PROCESSING = '決まりC[部品の処理を消しても、行に残った古い処理が有効になる]';
@@ -24,7 +25,6 @@ export const DUE_TARGET_RACE = '決まりP4[処理ごとの納期の保存中に
 const NOTES = ['', 'メモA', ' メモB ', '改行\nあり', 'あ'.repeat(100), 'x'.repeat(101)];
 const DATES = ['', '2027-02-01', '2027-03-15', '2027-03-15', '2027-02-30', 'abc'];
 const TYPES = ['', '塗装', 'LSLH', 'その他01', '不明'];
-const OPTION_CODES = ['塗装', 'カニゼン', 'LSLH', 'その他01', 'その他02'];
 const validDate = (d: string) => d === '' || d === '2027-02-01' || d === '2027-03-15';
 
 type Row = { id: string; seiban: number; fhincd: string; resourceCd: string; productNo: string; fkojun: string };
@@ -264,7 +264,7 @@ const priorityCollides = (saved: string[], next: string[]) => {
     return false;
   });
 };
-const typeAllowed = (m: Model, t: number, type: string) => type === '' || (m.options[t]?.[type] ?? OPTION_CODES.includes(type));
+const typeAllowed = (m: Model, t: number, type: string) => type === '' || (m.options[t]?.[type] ?? (PROCESSING_TYPES as readonly string[]).includes(type));
 
 export const kinds: Record<string, K> = {
   note: { weight: 3, op: (w, _m, t, v) => {
@@ -383,8 +383,8 @@ export const kinds: Record<string, K> = {
       } };
   } },
   typeOptions: { weight: 1, op: (w, _m, t, v) => {
-    const enabled = Object.fromEntries(OPTION_CODES.map((code, i) => [code, ((v[0] ?? 0) >> i) % 2 === 0]));
-    const options = OPTION_CODES.map((code, i) => ({ code, label: code, priority: i + 1, enabled: enabled[code]! }));
+    const enabled = Object.fromEntries(PROCESSING_TYPES.map((code, i) => [code, ((v[0] ?? 0) >> i) % 2 === 0]));
+    const options = PROCESSING_TYPES.map((code, i) => ({ code, label: code, priority: i + 1, enabled: enabled[code]! }));
     return { told: `処理の選択肢の設定(端末${t}の場所)`,
       send: () => w.admin('PUT', '/processing-type-options', { location: w.devices[t]!.key, options }),
       apply: (m) => {
