@@ -46,6 +46,20 @@ export function assertSafeTargetOrigin(rawUrl) {
   return parsed.origin;
 }
 
+/**
+ * 安全ガード: 接続先が安全なローカル環境であり、かつ起動時の origin と完全一致(スキーム・ホスト・ポート一致)することを保証する。
+ */
+export function assertSameSafeOrigin(rawUrl, expectedOrigin) {
+  const safeExpected = assertSafeTargetOrigin(expectedOrigin);
+  const safeActual = assertSafeTargetOrigin(rawUrl);
+  if (safeActual !== safeExpected) {
+    throw new Error(
+      `安全ガード: 許可された接続先(${safeExpected})以外への遷移・通信は禁止されています(検出: ${safeActual})`,
+    );
+  }
+  return safeActual;
+}
+
 function parseNonNegativeInt(raw, flagName, min = 0) {
   if (raw == null || !/^\d+$/.test(String(raw))) {
     throw new Error(`${flagName} には ${min} 以上の整数を指定してください(入力: ${raw ?? 'なし'})`);
@@ -126,6 +140,23 @@ function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+/**
+ * テキスト・画面の両方で使う伏字ルール(単一の正本)。
+ * 各要素は [RegExp.source, RegExp.flags, replacement]。
+ */
+export const REDACTION_RULES = Object.freeze([
+  ['("(?:x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)"\\s*:\\s*)"[^"]*"', 'gi', '$1"<redacted>"'],
+  ['\\b(x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)\\s*[:=]\\s*[^\\s&;,"}\']+', 'gi', '$1=<redacted>'],
+  ['\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/-]+=*', 'gi', '$1 <redacted>'],
+  ['\\bclient-key-[A-Za-z0-9_-]+\\b', 'gi', '<redacted>'],
+  ['\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b', 'g', '<redacted>'],
+  ['\\b[A-Fa-f0-9]{32,}\\b', 'g', '<redacted>'],
+  ['[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}', 'gi', '<email>'],
+  ['(氏名|担当者|作業者|測定者|承認者|検査員|社員名)\\s*[:：]\\s*[^\\s,、/()（）]{1,20}(?:\\s+[^\\s,、/()（）]{1,20})?', 'g', '$1: <person>'],
+]);
+
+const COMPILED_REDACTION_RULES = REDACTION_RULES.map(([source, flags, replacement]) => [new RegExp(source, flags), replacement]);
+
 /** 伏字対象リスト(秘密値・社員名とその空白除去版)を長い順に正規化する */
 export function buildRedactionLists({ names = [], secrets = [] } = {}) {
   const secretList = [...new Set(secrets.filter((s) => typeof s === 'string' && s.length >= 4))]
@@ -145,7 +176,7 @@ export function buildRedactionLists({ names = [], secrets = [] } = {}) {
 
 /**
  * 秘密の値・個人名を JSON/ログに出さないためのサニタイザ。
- * DB から読んだ社員名一覧(任意)と、パターンベースの伏字化を組み合わせる。
+ * DB から読んだ社員名一覧(任意)と、REDACTION_RULES を組み合わせる。
  */
 export function createSanitizer({ names = [], secrets = [] } = {}) {
   const { secretList, nameList } = buildRedactionLists({ names, secrets });
@@ -161,17 +192,9 @@ export function createSanitizer({ names = [], secrets = [] } = {}) {
     for (const secret of secretList) {
       text = text.split(secret).join('<redacted>');
     }
-    text = text
-      .replace(/\b(clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)\s*[:=]\s*[^\s&;,]+/gi, '$1=<redacted>')
-      .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, '$1 <redacted>')
-      .replace(/\bclient-key-[A-Za-z0-9_-]+\b/gi, '<redacted>')
-      .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '<redacted>')
-      .replace(/\b[A-Fa-f0-9]{32,}\b/g, '<redacted>')
-      .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>')
-      .replace(
-        /(氏名|担当者|作業者|測定者|承認者|検査員|社員名)\s*[:：]\s*[^\s,、/()（）]{1,20}(?:\s+[^\s,、/()（）]{1,20})?/g,
-        '$1: <person>',
-      );
+    for (const [regex, replacement] of COMPILED_REDACTION_RULES) {
+      text = text.replace(regex, replacement);
+    }
 
     if (nameRegex) {
       text = text.replace(nameRegex, '<person>');
@@ -207,7 +230,7 @@ export function isSafeHref(href, baseOrigin = 'http://127.0.0.1') {
   if (/^(mailto:|tel:|javascript:|data:|blob:|file:)/i.test(trimmed)) return false;
   try {
     const resolved = new URL(trimmed, baseOrigin);
-    assertSafeTargetOrigin(resolved.href);
+    assertSameSafeOrigin(resolved.href, baseOrigin);
     return true;
   } catch {
     return false;

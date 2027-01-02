@@ -8,8 +8,13 @@ export const LOADING_RE = /画面を準備しています|読み込み中|読込
 
 export async function idsFor(dev, { sql: query, api, pick }) {
   if (query) return (await sql(query))[0];
-  const res = await dev.page.context().request.get(new URL(api, dev.terminal.origin).href, { headers: { 'x-client-key': dev.key } });
-  if (!res.ok()) throw new Error(`ID の一覧が取れない: ${api} → ${res.status()}`);
+  const dest = new URL(api, dev.terminal.origin);
+  if (dest.origin !== dev.terminal.origin) {
+    throw new Error(`許可された接続先以外の API は呼び出せません: ${dest.origin}`);
+  }
+  const headers = dev.key ? { 'x-client-key': dev.key } : {};
+  const res = await dev.page.context().request.get(dest.href, { headers });
+  if (!res.ok()) throw new Error(`ID の一覧が取れない: ${dest.pathname} → ${res.status()}`);
   return pick(await res.json());
 }
 
@@ -134,12 +139,12 @@ export async function waitUntilSettled(page, tracker, { timeoutMs = DEFAULT_TIME
 }
 
 /** 1画面を開いて、通信が落ち着くまで待ち、画面の様子と回数を返す */
-export async function visitScreen(dev, url, state, movesTo, { timeoutMs = DEFAULT_TIMEOUT_MS, quietMs = DEFAULT_QUIET_MS } = {}) {
+export async function visitScreen(dev, url, state, movesTo, { timeoutMs = DEFAULT_TIMEOUT_MS, quietMs = DEFAULT_QUIET_MS, formatPath = (p) => p } = {}) {
   const p = dev.page;
   await p.goto('about:blank'); // 前の画面の通信(定期の取り直し)が、この画面の分に混ざらないように閉じる
   if (state) await dev.goto('/kiosk/part-measurement'); // state は画面の中の移動でしか渡せないので、先に別の画面を開く
   if (state) await p.waitForLoadState('networkidle');
-  const tracker = attachPageTracker(p, dev.terminal.origin);
+  const tracker = attachPageTracker(p, dev.terminal.origin, { formatPath });
   try {
     const t0 = Date.now();
     tracker.resetClock(t0);
@@ -157,17 +162,32 @@ export async function visitScreen(dev, url, state, movesTo, { timeoutMs = DEFAUL
   }
 }
 
+export function isLoginPage(page) {
+  try {
+    return new URL(page?.url() ?? '').pathname === '/login';
+  } catch {
+    return false;
+  }
+}
+
+/** 管理画面へのログイン(必要に応じて再ログイン)を行い、ログイン済み状態を返す */
+export async function ensureAdminLogin(dev, screen, { loggedIn, reloginOnRedirect = false } = {}) {
+  if (!screen.path.startsWith('/admin')) return loggedIn;
+  const needsRelogin = reloginOnRedirect && isLoginPage(dev?.page);
+  if (!loggedIn || needsRelogin) {
+    await openAdmin(dev, '/admin/clients', dev.page.getByRole('heading', { name: 'クライアント端末' }));
+    return true;
+  }
+  return loggedIn;
+}
+
 /** 端末の切り替え・管理画面ログイン・実在 ID の解決をまとめて行う */
 export function createScreenSession({ onOpenDevice, reloginOnRedirect = false } = {}) {
   let dev;
   let loggedIn = false;
 
   async function ensureAdminIfNeeded(screen) {
-    const needsRelogin = reloginOnRedirect && Boolean(dev?.page.url().includes('/login'));
-    if (screen.path.startsWith('/admin') && (!loggedIn || needsRelogin)) {
-      await openAdmin(dev, '/admin/clients', dev.page.getByRole('heading', { name: 'クライアント端末' }));
-      loggedIn = true;
-    }
+    loggedIn = await ensureAdminLogin(dev, screen, { loggedIn, reloginOnRedirect });
   }
 
   return {

@@ -9,21 +9,24 @@ import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
 import { compareScreens, judge, SCREENS, SITE_CANNOT } from '../all-screens.mjs';
 import {
   assertSafeTargetOrigin,
+  assertSameSafeOrigin,
   buildRedactionLists,
   createSanitizer,
   formatUsage,
   matchClickTarget,
   parseCliArgs,
   pickClickTargets,
+  REDACTION_RULES,
   selectTargetScreens,
   slugifySegment,
   summarizeCapture,
 } from '../all-screens-click-capture.mjs';
 import { maskPath } from '../screen-log.mjs';
-import { closeAll, finish, openAdmin, OUT, sql, step } from './lib.mjs';
+import { closeAll, finish, OUT, sql, step } from './lib.mjs';
 import {
   attachPageTracker,
   createScreenSession,
+  ensureAdminLogin,
   readScreenSnapshot,
   resolveScreenUrl,
   visitScreen,
@@ -125,19 +128,20 @@ async function discoverCandidates(page) {
 }
 
 /**
- * PNG 撮影時だけ画面上の個人名・秘密値・メールアドレスを一時的に伏字にし、撮影直後に元へ戻す。
+ * PNG 撮影時だけ画面上の個人名・伏字ルール該当箇所・パスワード入力欄を一時的に伏字にし、撮影直後に元へ戻す。
+ * 生の秘密値(ADMIN_PASSWORD 等)はブラウザ文脈へ渡さず、共通の REDACTION_RULES と社員名一覧のみを使う。
  */
-async function captureRedactedScreenshot(page, filePath, { names = [], secrets = [] }) {
-  const { secretList, nameList } = buildRedactionLists({ names, secrets });
+async function captureRedactedScreenshot(page, filePath, { names = [] }) {
+  const { nameList } = buildRedactionLists({ names });
 
-  await page.evaluate(({ nameList: nl, secretList: sl }) => {
+  await page.evaluate(({ nameList: nl, rules }) => {
+    const compiled = rules.map(([source, flags, replacement]) => [new RegExp(source, flags), replacement]);
     const saved = [];
     const maskText = (val) => {
       let next = val;
-      for (const s of sl) next = next.split(s).join('<redacted>');
-      next = next
-        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>')
-        .replace(/(clientKey|apiKey|password|token|secret)\s*[:=]\s*[^\s&;,]+/gi, '$1=<redacted>');
+      for (const [regex, replacement] of compiled) {
+        next = next.replace(regex, replacement);
+      }
       for (const n of nl) {
         if (next.includes(n)) next = next.split(n).join('<person>');
       }
@@ -162,7 +166,7 @@ async function captureRedactedScreenshot(page, filePath, { names = [], secrets =
       }
     }
     window.__clickCaptureSavedDom = saved;
-  }, { nameList, secretList }).catch(() => {});
+  }, { nameList, rules: REDACTION_RULES }).catch(() => {});
 
   let saved = false;
   try {
@@ -240,7 +244,7 @@ async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, san
 
     const currentUrl = page.url();
     if (/^https?:/i.test(currentUrl)) {
-      assertSafeTargetOrigin(currentUrl);
+      assertSameSafeOrigin(currentUrl, dev.terminal.origin);
     }
 
     const snapshot = await readScreenSnapshot(page);
@@ -312,15 +316,16 @@ const session = options.baseUrl
 async function ensureLocalAdminIfNeeded(screen) {
   if (!screen.path.startsWith('/admin')) return true;
   if (!process.env.ADMIN_PASSWORD) return false;
-  if (!localAdminLoggedIn || localDev.page.url().includes('/login')) {
-    await openAdmin(localDev, '/admin/clients', localDev.page.getByRole('heading', { name: 'クライアント端末' }));
-    localAdminLoggedIn = true;
-  }
+  localAdminLoggedIn = await ensureAdminLogin(localDev, screen, {
+    loggedIn: localAdminLoggedIn,
+    reloginOnRedirect: true,
+  });
   return true;
 }
 
 try {
   if (options.baseUrl) {
+    const safeBaseOrigin = assertSafeTargetOrigin(options.baseUrl);
     const { chromium } = await import('playwright');
     localBrowser = await chromium.launch({ headless: true });
     const context = await localBrowser.newContext({
@@ -328,12 +333,12 @@ try {
       locale: 'ja-JP',
       timezoneId: 'Asia/Tokyo',
     });
-    // ローカル開発モードでも非ローカル通信をすべて遮断する
+    // ローカル開発モードでも許可された接続先 origin 以外の通信をすべて遮断する
     await context.route('**/*', (route) => {
       const reqUrl = route.request().url();
       if (/^(about:|data:|blob:)/i.test(reqUrl)) return route.continue();
       try {
-        assertSafeTargetOrigin(reqUrl);
+        assertSameSafeOrigin(reqUrl, safeBaseOrigin);
         return route.continue();
       } catch {
         return route.abort('blockedbyclient');
@@ -343,11 +348,11 @@ try {
     localDev = {
       name: 'local',
       key: '',
-      terminal: { origin: options.baseUrl },
+      terminal: { origin: safeBaseOrigin },
       page,
       async goto(next) {
-        const dest = new URL(next, options.baseUrl).href;
-        assertSafeTargetOrigin(dest);
+        const dest = new URL(next, safeBaseOrigin).href;
+        assertSameSafeOrigin(dest, safeBaseOrigin);
         await page.goto(dest);
       },
     };
@@ -407,13 +412,15 @@ try {
 
     await step(`素材収集 ${screen.path}`, async () => {
       if (broken) throw new Error(dynamicSanitizer(String(broken?.message ?? broken).split('\n')[0], 160));
-      const openResult = await visitScreen(dev, url, state, screen.movesTo, { timeoutMs: options.openTimeoutMs });
+      const openResult = await visitScreen(dev, url, state, screen.movesTo, {
+        timeoutMs: options.openTimeoutMs,
+        formatPath: maskPath,
+      });
       screensOpened += 1;
 
       const initialRel = path.posix.join('click-capture', screenSlug, '00-initial.png');
       const initialSaved = await captureRedactedScreenshot(dev.page, path.join(outDir, initialRel), {
         names: employeeNames,
-        secrets: knownSecrets,
       });
       const initialPath = maskPath(new URL(dev.page.url()).pathname);
       const initialScreenErrors = openResult.reasons.map((r) => dynamicSanitizer(r, 160));
@@ -455,7 +462,6 @@ try {
           const candidateRel = path.posix.join('click-capture', screenSlug, imgName);
           const screenshotSaved = await captureRedactedScreenshot(dev.page, path.join(outDir, candidateRel), {
             names: employeeNames,
-            secrets: knownSecrets,
           });
           if (screenshotSaved) imgRel = candidateRel;
         }
@@ -485,7 +491,10 @@ try {
         if (idx < targets.length - 1) {
           if (session) await session.ensureAdminIfNeeded(screen);
           else await ensureLocalAdminIfNeeded(screen);
-          const reopenResult = await visitScreen(dev, url, state, screen.movesTo, { timeoutMs: options.openTimeoutMs });
+          const reopenResult = await visitScreen(dev, url, state, screen.movesTo, {
+            timeoutMs: options.openTimeoutMs,
+            formatPath: maskPath,
+          });
           const deviatedReopen = reopenResult.reasons.some(
             (r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'),
           );

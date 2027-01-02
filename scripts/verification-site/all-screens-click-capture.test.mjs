@@ -3,6 +3,7 @@ import test from 'node:test';
 import { SCREENS } from './all-screens.mjs';
 import {
   assertSafeTargetOrigin,
+  assertSameSafeOrigin,
   createSanitizer,
   DEFAULT_OPTIONS,
   formatUsage,
@@ -10,6 +11,7 @@ import {
   matchClickTarget,
   parseCliArgs,
   pickClickTargets,
+  REDACTION_RULES,
   selectTargetScreens,
   slugifySegment,
   summarizeCapture,
@@ -38,12 +40,14 @@ test('安全ガードは本番 Pi5・外部ホスト・認証情報付き URL・
   }
 });
 
-test('isSafeHref はプロトコル相対・外部リンク・危険スキームを拒否する', () => {
-  assert.equal(isSafeHref('/admin/clients'), true);
-  assert.equal(isSafeHref('#section'), true);
-  assert.equal(isSafeHref('http://127.0.0.1:4511/kiosk'), true);
-  for (const bad of ['//example.com/x', '//192.168.1.10/x', '\\\\example.com', 'https://example.com', 'mailto:a@b.com', 'javascript:alert(1)', 'data:text/html,x']) {
-    assert.equal(isSafeHref(bad), false, `拒否すべき href: ${bad}`);
+test('isSafeHref は同一 origin のローカル遷移のみ許可し、別ポート・プロトコル相対・外部リンク・危険スキームを拒否する', () => {
+  assert.equal(isSafeHref('/admin/clients', 'http://127.0.0.1:4511'), true);
+  assert.equal(isSafeHref('#section', 'http://127.0.0.1:4511'), true);
+  assert.equal(isSafeHref('http://127.0.0.1:4511/kiosk', 'http://127.0.0.1:4511'), true);
+  assert.equal(assertSameSafeOrigin('http://127.0.0.1:4511/a', 'http://127.0.0.1:4511'), 'http://127.0.0.1:4511');
+  assert.throws(() => assertSameSafeOrigin('http://127.0.0.1:9999/a', 'http://127.0.0.1:4511'), /安全ガード/);
+  for (const bad of ['http://127.0.0.1:9999/kiosk', 'http://localhost:4511/kiosk', '//example.com/x', '//192.168.1.10/x', '\\\\example.com', 'https://example.com', 'mailto:a@b.com', 'javascript:alert(1)', 'data:text/html,x']) {
+    assert.equal(isSafeHref(bad, 'http://127.0.0.1:4511'), false, `拒否すべき href: ${bad}`);
   }
 });
 
@@ -89,7 +93,8 @@ test('サニタイザは秘密の値と個人名を伏字化する', () => {
     secrets: ['super-secret-pass', 'client-key-kenshoba-sendai01'],
   });
 
-  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 client-key-other super-secret-pass');
+  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 x-client-key: mykey123 {"password":"jsonpass","token":"jsontok"} client-key-other super-secret-pass');
+  assert.ok(REDACTION_RULES.length > 0);
   assert.ok(!secretText.includes('client-key-kenshoba-sendai01'));
   assert.ok(!secretText.includes('client-key-other'));
   assert.ok(!secretText.includes('super-secret-pass'));
@@ -97,6 +102,9 @@ test('サニタイザは秘密の値と個人名を伏字化する', () => {
   assert.ok(!secretText.includes('my.secret.tok'));
   assert.ok(!secretText.includes('dXNlcjpwYXNz'));
   assert.ok(!secretText.includes('sid123'));
+  assert.ok(!secretText.includes('mykey123'));
+  assert.ok(!secretText.includes('jsonpass'));
+  assert.ok(!secretText.includes('jsontok'));
 
   const piiText = sanitize('担当者: 鈴木 一郎 / 作業者:山田太郎 / 佐藤花子 / user@example.com');
   assert.ok(!piiText.includes('鈴木'));
