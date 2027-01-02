@@ -40,6 +40,11 @@ const isValidProcessingType = async (locationKey: string, processingType: string
   return enabledCodes.has(processingType);
 };
 
+const clearRowProcessingTypeInTransaction = async (tx: Prisma.TransactionClient, rowId: string): Promise<void> => {
+  await sharedScheduleFieldsRepository.updateRowNoteFields(rowId, { processingType: null }, tx);
+  await deleteEmptyRowNote(tx, rowId);
+};
+
 export async function upsertProductionSchedulePartProcessingTypeByFhincd(params: {
   fhincd: string;
   processingType: string;
@@ -71,8 +76,7 @@ export async function upsertProductionSchedulePartProcessingTypeByFhincd(params:
       await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
       await sharedScheduleFieldsRepository.deletePartProcessingType(PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd, tx);
       for (const rowId of rowIds) {
-        await sharedScheduleFieldsRepository.updateRowNoteFields(rowId, { processingType: null }, tx);
-        await deleteEmptyRowNote(tx, rowId);
+        await clearRowProcessingTypeInTransaction(tx, rowId);
       }
     }, { isolationLevel: 'ReadCommitted' });
     return { success: true, processingType: null };
@@ -494,8 +498,7 @@ export async function upsertProductionScheduleProcessingType(params: {
   await runDueDateTransaction(async (tx) => {
     await acquireProductionScheduleParentRowLockInTransaction(tx, row.id);
     if (!incomingType) {
-      await sharedScheduleFieldsRepository.updateRowNoteFields(row.id, { processingType: null }, tx);
-      await deleteEmptyRowNote(tx, row.id);
+      await clearRowProcessingTypeInTransaction(tx, row.id);
     } else {
       await sharedScheduleFieldsRepository.upsertRowNote({
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
