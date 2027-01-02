@@ -252,31 +252,19 @@ export async function upsertProductionSchedulePartPriorities(params: {
       where: {
         csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
         location: locationKey,
-        fseiban: trimmedFseiban,
-        ...(orderedFhincds.length > 0 ? { fhincd: { notIn: orderedFhincds } } : {})
+        fseiban: trimmedFseiban
       }
     });
 
-    for (const [index, fhincd] of orderedFhincds.entries()) {
-      await tx.productionSchedulePartPriority.upsert({
-        where: {
-          csvDashboardId_location_fseiban_fhincd: {
-            csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
-            location: locationKey,
-            fseiban: trimmedFseiban,
-            fhincd
-          }
-        },
-        create: {
+    if (orderedFhincds.length > 0) {
+      await tx.productionSchedulePartPriority.createMany({
+        data: orderedFhincds.map((fhincd, index) => ({
           csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID,
           location: locationKey,
           fseiban: trimmedFseiban,
           fhincd,
           priorityRank: index + 1
-        },
-        update: {
-          priorityRank: index + 1
-        }
+        }))
       });
     }
   });

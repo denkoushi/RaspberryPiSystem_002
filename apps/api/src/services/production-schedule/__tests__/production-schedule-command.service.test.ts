@@ -13,12 +13,16 @@ import {
   upsertProductionScheduleDueDate,
   upsertProductionScheduleNote,
   upsertProductionScheduleOrder,
+  upsertProductionSchedulePartProcessingTypeByFhincd,
   upsertProductionScheduleProcessingType,
 } from '../production-schedule-command.service.js';
 import { releaseOrderAssignmentAtLocation } from '../order-assignment/order-assignment-release.repository.js';
 import { prisma } from '../../../lib/prisma.js';
 import { sharedScheduleFieldsRepository } from '../shared-schedule-fields.repository.js';
-import { acquireProductionScheduleParentRowLockInTransaction } from '../order-assignment/production-schedule-parent-row-lock.service.js';
+import {
+  acquireProductionScheduleParentRowLockInTransaction,
+  acquireProductionScheduleParentRowLocksInTransaction,
+} from '../order-assignment/production-schedule-parent-row-lock.service.js';
 
 vi.mock('@prisma/client', async () => {
   const { sqltag, join, raw, empty, PrismaClientKnownRequestError } = await import('@prisma/client/runtime/client');
@@ -43,6 +47,8 @@ vi.mock('../shared-schedule-fields.repository.js', () => ({
     findRowNoteByRowId: vi.fn(),
     upsertRowNote: vi.fn(),
     updateRowNoteFields: vi.fn(),
+    deletePartProcessingType: vi.fn(),
+    upsertPartProcessingType: vi.fn(),
   },
 }));
 
@@ -54,6 +60,7 @@ vi.mock('../order-assignment/production-schedule-unified-order-slot.service.js',
 
 vi.mock('../order-assignment/production-schedule-parent-row-lock.service.js', () => ({
   acquireProductionScheduleParentRowLockInTransaction: vi.fn(),
+  acquireProductionScheduleParentRowLocksInTransaction: vi.fn(),
 }));
 
 vi.mock('../../../lib/prisma.js', () => ({
@@ -114,9 +121,12 @@ describe('production-schedule-command.service', () => {
     vi.clearAllMocks();
     vi.mocked(prisma.$executeRaw).mockReset();
     vi.mocked(acquireProductionScheduleParentRowLockInTransaction).mockReset();
+    vi.mocked(acquireProductionScheduleParentRowLocksInTransaction).mockReset();
     vi.mocked(sharedScheduleFieldsRepository.findRowNoteByRowId).mockReset();
     vi.mocked(sharedScheduleFieldsRepository.upsertRowNote).mockReset();
     vi.mocked(sharedScheduleFieldsRepository.updateRowNoteFields).mockReset();
+    vi.mocked(sharedScheduleFieldsRepository.deletePartProcessingType).mockReset();
+    vi.mocked(sharedScheduleFieldsRepository.upsertPartProcessingType).mockReset();
     vi.mocked(prisma.$transaction).mockImplementation(async (callback: (tx: typeof prisma) => Promise<unknown>) =>
       callback(prisma)
     );
@@ -243,6 +253,28 @@ describe('production-schedule-command.service', () => {
     expect(sharedScheduleFieldsRepository.upsertRowNote).not.toHaveBeenCalled();
     expect(vi.mocked(acquireProductionScheduleParentRowLockInTransaction).mock.invocationCallOrder[0])
       .toBeLessThan(vi.mocked(sharedScheduleFieldsRepository.updateRowNoteFields).mock.invocationCallOrder[0]);
+  });
+
+  it('部品の処理を消すと同一トランザクションで部品処理と対象部品の全行のprocessingTypeをクリアする', async () => {
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ rowId: 'row-b' }, { rowId: 'row-a' }]);
+    const result = await upsertProductionSchedulePartProcessingTypeByFhincd({
+      fhincd: 'P-001',
+      processingType: '',
+      locationKey: 'site',
+    });
+    expect(result).toEqual({ success: true, processingType: null });
+    expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
+      isolationLevel: 'ReadCommitted', maxWait: 5_000, timeout: 15_000,
+    });
+    expect(acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(prisma, ['row-a', 'row-b']);
+    expect(sharedScheduleFieldsRepository.deletePartProcessingType).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String), 'P-001', prisma
+    );
+    expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenNthCalledWith(1, 'row-a', { processingType: null }, prisma);
+    expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenNthCalledWith(2, 'row-b', { processingType: null }, prisma);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(prisma.$executeRaw).mock.calls[0]?.[1]).toBe('row-a');
+    expect(vi.mocked(prisma.$executeRaw).mock.calls[1]?.[1]).toBe('row-b');
   });
 
   it('納期監査のbeforeDueDateはロック取得後に読み取る', async () => {

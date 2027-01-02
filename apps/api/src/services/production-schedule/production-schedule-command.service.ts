@@ -56,7 +56,25 @@ export async function upsertProductionSchedulePartProcessingTypeByFhincd(params:
   }
 
   if (incomingType.length === 0) {
-    await sharedScheduleFieldsRepository.deletePartProcessingType(PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd);
+    await runDueDateTransaction(async (tx) => {
+      const targetRows = await tx.$queryRaw<Array<{ rowId: string }>>`
+        SELECT "n"."csvDashboardRowId" AS "rowId"
+        FROM "ProductionScheduleRowNote" AS "n"
+        INNER JOIN "CsvDashboardRow" AS "r"
+          ON "r"."id" = "n"."csvDashboardRowId"
+        WHERE "n"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND "r"."csvDashboardId" = ${PRODUCTION_SCHEDULE_DASHBOARD_ID}
+          AND TRIM(COALESCE("r"."rowData"->>'FHINCD', '')) = ${fhincd}
+          AND "n"."processingType" IS NOT NULL
+      `;
+      const rowIds = [...new Set(targetRows.map((row) => row.rowId))].sort();
+      await acquireProductionScheduleParentRowLocksInTransaction(tx, rowIds);
+      await sharedScheduleFieldsRepository.deletePartProcessingType(PRODUCTION_SCHEDULE_DASHBOARD_ID, fhincd, tx);
+      for (const rowId of rowIds) {
+        await sharedScheduleFieldsRepository.updateRowNoteFields(rowId, { processingType: null }, tx);
+        await deleteEmptyRowNote(tx, rowId);
+      }
+    }, { isolationLevel: 'ReadCommitted' });
     return { success: true, processingType: null };
   }
 
@@ -454,7 +472,7 @@ export async function upsertProductionScheduleProcessingType(params: {
     throw new ApiError(404, '対象の行が見つかりません');
   }
 
-  const incomingType = processingType ?? '';
+  const incomingType = (processingType ?? '').trim();
   if (incomingType.length > 0 && !(await isValidProcessingType(locationKey, incomingType))) {
     throw new ApiError(400, '無効な処理種別です');
   }
@@ -468,6 +486,9 @@ export async function upsertProductionScheduleProcessingType(params: {
       processingType: incomingType,
       locationKey
     });
+    if (!incomingType) {
+      return { success: true, processingType: null };
+    }
   }
 
   await runDueDateTransaction(async (tx) => {

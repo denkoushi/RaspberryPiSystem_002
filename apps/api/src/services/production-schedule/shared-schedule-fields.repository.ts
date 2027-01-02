@@ -107,8 +107,8 @@ export const sharedScheduleFieldsRepository = {
     });
   },
 
-  deletePartProcessingType(csvDashboardId: string, fhincd: string) {
-    return prisma.productionSchedulePartProcessingType.deleteMany({
+  deletePartProcessingType(csvDashboardId: string, fhincd: string, client: Prisma.TransactionClient = prisma) {
+    return client.productionSchedulePartProcessingType.deleteMany({
       where: {
         csvDashboardId,
         fhincd
