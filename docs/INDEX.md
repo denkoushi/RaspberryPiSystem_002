@@ -974,6 +974,7 @@
 ### 調査・分析
 
 - **Raspberry Pi UX 改善（ベースライン採取の方法論・ブランチ `improve/pi-ux-phase-c`）**: [raspberry-pi-ux-baseline-methodology.md](./investigation/raspberry-pi-ux-baseline-methodology.md) — 起動・操作遅延・ポーリング負荷の計測観点と手順テンプレ。
+- **総点検の効き目の試し（過去の不具合を戻す・画面を AI に見せる・画面を触る）**: [audit-effectiveness-trial-2027-01.md](./investigation/audit-effectiveness-trial-2027-01.md) — 捕まえた数、見逃しの理由、誤った指摘の数。
 - **生産日程 `FSIGENSHOYORYO`（所要・総分）分析**: [analysis/production-schedule-fsigenshoyoryo-analysis-20260324.md](./analysis/production-schedule-fsigenshoyoryo-analysis-20260324.md) — current snapshot の分布、資源別偏り、外れ値、納期 coverage、帯算出への使い方を整理。再実行 SQL 付き。
 - **表面処理（LSLH / カニゼン / 塗装）を工程コードで見分ける**: [analysis/surface-treatment-process-codes-20261105.md](./analysis/surface-treatment-process-codes-20261105.md) — `FKOTEICD` と手入力登録の突き合わせ。LSLH の2コードは意味未確認。再実行 SQL 付き。
 - **手動順番ワークフロー・全体ランキング・所要データの議論まとめ**: [analysis/manual-order-workflow-and-ranking-discussion-summary-20260324.md](./analysis/manual-order-workflow-and-ranking-discussion-summary-20260324.md) — 手動順番画面のUI改善案、帯分けの位置づけ、`FSIGENSHOYORYO` 評価、個数/実績工数突合の意義を横断的に整理。
