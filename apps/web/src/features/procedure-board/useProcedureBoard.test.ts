@@ -408,6 +408,34 @@ describe('display and work records', () => {
     expect(hook.result.current.board?.layout.pages[0].rows[0].cols[0].items[0].itemId).toBe(materialItem.itemId);
     hook.unmount();
   });
+  it('refreshes activeMs and event id right before resending an incomplete material_work after network failure or 409', async () => {
+    vi.useFakeTimers();
+    const latest = { ...initial(), version: 2, layout: createText()(emptyLayout()).layout };
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get).mockResolvedValue(latest);
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => hook.result.current.session.touch('m1'));
+    // 1st attempt at 10.3s fails (offline).
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(1);
+    const first = vi.mocked(procedureBoardApi.events).mock.calls[0][2][0];
+    // Retry at +1s advances activeMs, gets new id, hits 409 -> get() -> re-enqueues and sends on v2.
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(3);
+    const second = vi.mocked(procedureBoardApi.events).mock.calls[1][2][0];
+    const third = vi.mocked(procedureBoardApi.events).mock.calls[2][2][0];
+    expect(second.id).not.toBe(first.id);
+    expect(Number(second.payload.activeMs)).toBeGreaterThan(Number(first.payload.activeMs));
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[2][1]).toBe(2);
+    expect(third.id).not.toBe(second.id);
+    expect(Number(third.payload.activeMs)).toBeGreaterThanOrEqual(Number(second.payload.activeMs));
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
   it('recognizes errorCode for PROCEDURE_BOARD_SUGGESTION_STALE without stopping', async () => {
     const value = suggestions(); value.current!.placements = [{ id: 'p', materialId: 'm', page: 1, row: 0, col: 0, index: 0, mode: 'row' }];
     vi.mocked(procedureBoardApi.suggestions).mockResolvedValue(value);

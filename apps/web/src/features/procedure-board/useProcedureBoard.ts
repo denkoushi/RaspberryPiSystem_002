@@ -84,7 +84,14 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             const workId = String(event.payload.workId);
             if (hasPendingWorkJob(workId, 1)) continue;
             const trailing = stripPendingWork(workId, 1);
-            merged.push(trailing.found ? mergeWorkEvent(event, trailing) : event);
+            const completed = trailing.completed || event.payload.completed === true;
+            let liveMs = trailing.activeMs;
+            if (!completed && work?.workId === workId && !work.completed) {
+              tickWork(work);
+              liveMs = Math.max(liveMs, Math.floor(work.activeMs));
+            }
+            const changed = trailing.found || liveMs > Number(event.payload.activeMs);
+            merged.push(changed ? mergeWorkEvent(event, { completed, activeMs: liveMs }) : event);
           }
           if (!merged.length) { removeJob(job); publish({}); continue; }
           job.events = merged;
