@@ -333,6 +333,25 @@ class ReleaseImageWorkflowTests(unittest.TestCase):
         provenance = API_DOCKERFILE.index("ARG BUILD_COMMIT=unknown")
         self.assertLess(final_scripts, provenance)
 
+    def test_api_build_drops_tests_before_compiling(self) -> None:
+        build_boundary = API_DOCKERFILE.index("FROM workspace AS build")
+        removal = API_DOCKERFILE.index(
+            "RUN find apps/api packages -name node_modules -prune -o"
+        )
+        compile_index = API_DOCKERFILE.index("RUN nice -n 10 pnpm", build_boundary)
+
+        self.assertLess(build_boundary, removal)
+        self.assertLess(removal, compile_index)
+        instruction = API_DOCKERFILE[removal : API_DOCKERFILE.index("\n\n", removal)]
+        for fragment in (
+            "-name __tests__",
+            "-path apps/api/src/test",
+            "-name '*.test.ts'",
+            "-name '*.spec.ts'",
+            "-exec rm -rf {} +",
+        ):
+            self.assertIn(fragment, instruction)
+
     def test_api_runtime_uses_only_required_production_dependencies(self) -> None:
         runtime_boundary = API_DOCKERFILE.index("FROM api-runtime AS api")
         runtime_stage = API_DOCKERFILE.index(
