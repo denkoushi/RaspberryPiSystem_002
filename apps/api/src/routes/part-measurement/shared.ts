@@ -78,6 +78,8 @@ export const findOrOpenSheetBodySchema = z.object({
   scannedBarcodeRaw: z.string().max(500).optional().nullable()
 });
 
+const sheetPieceIndexSchema = z.number().int().min(0).max(1999);
+
 export const patchSheetBodySchema = z.object({
   quantity: z.number().int().min(0).max(2000).optional().nullable(),
   employeeTagUid: z.string().min(1).max(200).optional().nullable(),
@@ -85,11 +87,24 @@ export const patchSheetBodySchema = z.object({
   results: z
     .array(
       z.object({
-        pieceIndex: z.number().int().min(0).max(1999),
+        pieceIndex: sheetPieceIndexSchema,
         templateItemId: z.string().guid(),
         value: z.union([z.string(), z.number(), z.null()]).optional()
       })
     )
+    .optional(),
+  base: z
+    .object({
+      quantities: z.array(z.number().int().nullable()).optional(),
+      results: z.array(
+        z.object({
+          pieceIndex: sheetPieceIndexSchema,
+          templateItemId: z.string().guid(),
+          values: z.array(z.string().nullable()),
+          savedAt: z.string().optional()
+        })
+      )
+    })
     .optional()
 });
 
@@ -1045,7 +1060,8 @@ export function serializeSheet(
       id: r.id,
       pieceIndex: r.pieceIndex,
       templateItemId: r.templateItemId,
-      value: decimalToString(r.value)
+      value: decimalToString(r.value),
+      updatedAt: r.updatedAt.toISOString()
     })),
     employee: sheet.employee
       ? { id: sheet.employee.id, displayName: sheet.employee.displayName, employeeCode: sheet.employee.employeeCode }

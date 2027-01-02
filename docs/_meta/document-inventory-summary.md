@@ -12,8 +12,8 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 | Metric | Count |
 |--------|------:|
 | Documents | 887 |
-| Total lines | 205691 |
-| Total bytes | 18118346 |
+| Total lines | 205701 |
+| Total bytes | 18123656 |
 | With frontmatter | 383 |
 | With status | 180 |
 | source_of_truth declared | 118 |
@@ -21,7 +21,7 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 | Question-mark corruption documents | 2 |
 | Replacement-character documents | 1 |
 | Long-line documents | 54 |
-| Local links | 6139 |
+| Local links | 6142 |
 | Broken local links | 60 |
 | Documents over 1,000 lines | 29 |
 | Documents over 3,000 lines | 6 |
@@ -79,7 +79,7 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 - `docs/archive/runbooks/zero2w-tanaban-edge-setup.md` (77:1044)
 - `docs/decisions/ADR-20260707-assembly-kiosk-record-approval-and-ui-consistency.md` (43:1010, 44:1002, 49:1214)
 - `docs/decisions/ADR-20260930-pi4-sd-card-backup.md` (20:2098, 30:1277, 38:1322)
-- `docs/guides/operation-sequence-check.md` (34:1001)
+- `docs/guides/operation-sequence-check.md` (38:1185)
 - `docs/guides/verification-checklist.md` (614:1641)
 - `docs/knowledge-base/KB-297-kiosk-due-management-workflow.md` (244:1429, 246:1056, 255:1224)
 - `docs/knowledge-base/KB-313-kiosk-documents.md` (139:1274, 159:1186)

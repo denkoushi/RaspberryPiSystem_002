@@ -21,7 +21,7 @@ const db = vi.hoisted(() => ({
     create: vi.fn(),
     update: vi.fn()
   },
-  partMeasurementResult: { count: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() },
+  partMeasurementResult: { count: vi.fn(), deleteMany: vi.fn(), updateMany: vi.fn(), upsert: vi.fn() },
   partMeasurementTemplate: { findFirst: vi.fn() }
 }));
 

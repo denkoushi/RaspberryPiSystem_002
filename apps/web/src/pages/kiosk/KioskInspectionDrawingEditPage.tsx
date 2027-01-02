@@ -25,6 +25,15 @@ import {
   templateItemToDrawingPoint,
   templateSupportsInspectionDrawing
 } from '../../features/part-measurement/inspection-drawing';
+import { MeasurementSheetConflictCard } from '../../features/part-measurement/MeasurementSheetConflictCard';
+import {
+  isRejectedByServer,
+  MeasurementSheetDraft,
+  readMeasurementSheetConflict,
+  resultKey,
+  type MeasurementSheetConflict,
+  type MeasurementSheetPatch
+} from '../../features/part-measurement/measurementSheetDraft';
 import { usePartMeasurementDrawingBlobUrl, resolveKioskDrawingDisplayWidth } from '../../features/part-measurement/usePartMeasurementDrawingBlobUrl';
 import { useNfcStream } from '../../hooks/useNfcStream';
 
@@ -55,6 +64,11 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
   const lockedTagRef = useRef<{ sheetId: string; uid: string } | null>(null); // 編集ロック中に読んだ社員証。引き継ぎ後に反映する
   const autosaveRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const [draft] = useState(() => new MeasurementSheetDraft()); // 画面の値の正本。points は表示用の写し
+  const [conflict, setConflict] = useState<MeasurementSheetConflict | null>(null);
+  const conflictRef = useRef<MeasurementSheetConflict | null>(null);
+  const othersChangedRef = useRef(0); // 保存の応答で他の端末の値が入った回数
+  const resumeAutosaveRef = useRef(false);
   const [points, setPoints] = useState<InspectionDrawingPoint[]>([]);
   const [selectedPointId, setSelectedPointId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -81,18 +95,24 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
     [sheet?.template?.items, drawingPath]
   );
 
-  const syncPointsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+  const showDraft = useCallback((s: PartMeasurementSheetDto) => {
     const items = [...(s.template?.items ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
-    const next = items.map((it) => {
-      const result = s.results.find(
-        (r) => r.pieceIndex === PIECE_INDEX && r.templateItemId === it.id
-      );
-      const testValue = result?.value != null ? String(result.value) : '';
-      return templateItemToDrawingPoint(it, testValue);
-    });
+    const next = items.map((it) => templateItemToDrawingPoint(it, draft.cells[resultKey(PIECE_INDEX, it.id)] ?? ''));
     setPoints(next);
     setSelectedPointId((cur) => cur ?? next[0]?.id ?? null);
+  }, [draft]);
+
+  const showConflict = useCallback((next: MeasurementSheetConflict | null) => {
+    conflictRef.current = next;
+    setConflict(next);
   }, []);
+
+  const syncPointsFromSheet = useCallback((s: PartMeasurementSheetDto) => {
+    draft.reset(s);
+    draft.quantityInput = '1';
+    showConflict(null);
+    showDraft(s);
+  }, [draft, showConflict, showDraft]);
 
   const load = useCallback(async () => {
     if (!sheetId) return;
@@ -130,6 +150,11 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
         await action();
       } finally {
         finalizingRef.current = false;
+        // 引き継ぎの間は予約できないので、残った入力はここで予約する。
+        if (resumeAutosaveRef.current) {
+          resumeAutosaveRef.current = false;
+          if (draft.hasUnsaved(sheet?.template?.items ?? [])) autosaveRef.current = setTimeout(runAutosave, AUTOSAVE_MS);
+        }
       }
     },
     onCancelled: () => { void navigate(KIOSK_INSPECTION_DRAWING_LIBRARY_PATH); },
@@ -147,31 +172,30 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
     onLockPromptClosed: () => { lockedTagRef.current = null; },
     onSheetUpdated: ({ sheet: updated }) => {
       setSheet(updated);
-      syncPointsFromSheet(updated);
+      if (updated.status !== 'DRAFT') {
+        syncPointsFromSheet(updated);
+        return;
+      }
+      draft.merge(updated);
+      resumeAutosaveRef.current = true;
+      showDraft(updated);
     }
   });
 
   const statusReadOnly =
     sheet?.status === 'FINALIZED' || sheet?.status === 'CANCELLED' || sheet?.status === 'INVALIDATED';
-  const readOnly = statusReadOnly || !editAccess.allowed || locked;
+  const readOnly = statusReadOnly || !editAccess.allowed || locked || conflict !== null;
 
   const patchSheet = useCallback(
-    async (
-      id: string,
-      body: {
-        quantity?: 1;
-        employeeTagUid?: string;
-        results?: Array<{
-          pieceIndex: 0;
-          templateItemId: string;
-          value: string | null;
-        }>;
-      }
-    ) => {
-      if (isEvaluation) {
-        return patchInspectionDrawingEvaluationSheet(id, body, clientKey);
-      }
-      return patchPartMeasurementSheet(id, body, clientKey);
+    async (id: string, body: { employeeTagUid?: string } & Partial<MeasurementSheetPatch>) => {
+      if (!isEvaluation) return patchPartMeasurementSheet(id, body, clientKey);
+      const firstPiece = <T extends object>(r: T) => ({ ...r, pieceIndex: PIECE_INDEX });
+      return patchInspectionDrawingEvaluationSheet(id, {
+        employeeTagUid: body.employeeTagUid,
+        quantity: body.quantity === undefined ? undefined : 1,
+        results: body.results?.map(firstPiece),
+        base: body.base && { results: body.base.results.map(firstPiece) }
+      }, clientKey);
     },
     [clientKey, isEvaluation]
   );
@@ -199,72 +223,100 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
         setMessage(null);
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } };
-        if (isPartMeasurementEditLockedError(e)) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+        if (isPartMeasurementEditLockedError(e)) {
+          lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+          draft.markHeldByOther();
+        }
         reportLock(e);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage, reportLock]);
+  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage, reportLock, draft]);
 
   const selectedPoint = points.find((p) => p.id === selectedPointId) ?? null;
 
+  /** 送る中身は、順番が来て送る瞬間の画面から作る。 */
   const flushSave = useCallback(
-    async (nextPoints: InspectionDrawingPoint[]) => {
-      if (!sheet || readOnly || !editAccess.allowed || sheet.status !== 'DRAFT') return;
-      const results = nextPoints.map((pt) => ({
-        pieceIndex: PIECE_INDEX,
-        templateItemId: pt.id,
-        value: pt.testValue.trim() === '' ? null : pt.testValue.trim()
-      }));
-      const { sheet: updated } = await patchSheet(sheet.id, { quantity: 1, results });
-      setSheet(updated);
+    async () => {
+      if (!sheet || !editAccess.allowed || sheet.status !== 'DRAFT') return;
+      const patch = draft.buildPatch(sheet.template?.items ?? []);
+      try {
+        const { sheet: updated } = await patchSheet(sheet.id, patch);
+        if (draft.merge(updated, patch)) othersChangedRef.current += 1;
+        setSheet(updated);
+        showDraft(updated);
+      } catch (e: unknown) {
+        if (!isRejectedByServer(e)) draft.markUnconfirmed(patch);
+        if (isPartMeasurementEditLockedError(e)) draft.markHeldByOther();
+        const found = readMeasurementSheetConflict(e);
+        if (found) {
+          showConflict(found);
+          setMessageState((prev) => prev?.autosave ? null : prev);
+        }
+        throw e;
+      }
     },
-    [sheet, readOnly, editAccess.allowed, patchSheet]
+    [sheet, editAccess.allowed, patchSheet, draft, showDraft, showConflict]
   );
 
-  const scheduleSave = useCallback(
-    (nextPoints: InspectionDrawingPoint[]) => {
-      if (autosaveRef.current) clearTimeout(autosaveRef.current);
-      if (finalizingRef.current || !sheet || sheet.status !== 'DRAFT' || readOnly) return;
-      autosaveRef.current = setTimeout(() => {
-        if (finalizingRef.current) return;
-        pendingAutosaveRef.current = (pendingAutosaveRef.current ?? Promise.resolve()).then(() => {
-          if (finalizingRef.current) return;
-          return flushSave(nextPoints);
-        }).then(() => {
-          if (!finalizingRef.current) setMessageState((prev) => prev?.autosave ? null : prev);
-        }).catch((e: unknown) => {
-          if (finalizingRef.current) return;
-          const err = e as { response?: { data?: { message?: string } } };
-          reportLock(e);
-          setMessageState({ text: err.response?.data?.message ?? '保存に失敗しました。', autosave: true });
-        });
-      }, AUTOSAVE_MS);
-    },
-    [flushSave, sheet, readOnly, reportLock]
-  );
+  const runAutosave = useCallback(() => {
+    if (finalizingRef.current) return;
+    pendingAutosaveRef.current = (pendingAutosaveRef.current ?? Promise.resolve()).then(() => {
+      if (finalizingRef.current || conflictRef.current) return;
+      return flushSave();
+    }).then(() => {
+      if (!finalizingRef.current) setMessageState((prev) => prev?.autosave ? null : prev);
+    }).catch((e: unknown) => {
+      if (finalizingRef.current) return;
+      reportLock(e);
+      if (readMeasurementSheetConflict(e)) return;
+      const err = e as { response?: { data?: { message?: string } } };
+      setMessageState({ text: err.response?.data?.message ?? '保存に失敗しました。', autosave: true });
+    });
+  }, [flushSave, reportLock]);
+
+  const scheduleSave = useCallback(() => {
+    if (autosaveRef.current) clearTimeout(autosaveRef.current);
+    if (finalizingRef.current || !sheet || sheet.status !== 'DRAFT' || readOnly) return;
+    autosaveRef.current = setTimeout(runAutosave, AUTOSAVE_MS);
+  }, [runAutosave, sheet, readOnly]);
 
   const updatePointValue = (id: string, testValue: string) => {
-    if (finalizingRef.current || readOnly) return;
-    const next = points.map((p) => (p.id === id ? { ...p, testValue } : p));
-    setPoints(next);
-    scheduleSave(next);
+    if (!sheet || finalizingRef.current || readOnly) return;
+    draft.cells = { ...draft.cells, [resultKey(PIECE_INDEX, id)]: testValue };
+    showDraft(sheet);
+    scheduleSave();
+  };
+
+  const resolveConflict = (keep: 'saved' | 'mine') => {
+    if (!sheet || !conflict) return;
+    draft.resolveConflict(conflict, keep);
+    showConflict(null);
+    showDraft(sheet);
+    runAutosave();
   };
 
   const handleFinalize = async () => {
-    if (!sheet || !editAccess.allowed || sheet.status !== 'DRAFT' || finalizingRef.current) return;
+    if (!sheet || !editAccess.allowed || sheet.status !== 'DRAFT' || finalizingRef.current || conflictRef.current) return;
     finalizingRef.current = true;
     if (autosaveRef.current) clearTimeout(autosaveRef.current);
     setBusy(true);
+    const othersChanged = othersChangedRef.current;
     try {
       await pendingAutosaveRef.current;
-      await flushSave(points);
+      if (conflictRef.current) return;
+      await flushSave();
+      if (othersChangedRef.current !== othersChanged) {
+        setMessage('別の端末の値が入りました。確かめてから確定してください。');
+        return;
+      }
       const { sheet: finalized } = await finalizeSheet(sheet.id);
       setSheet(finalized);
       setMessage('確定しました。');
     } catch (e: unknown) {
-      const err = e as { response?: { data?: { message?: string } } };
       reportLock(e);
+      if (readMeasurementSheetConflict(e)) return;
+      const err = e as { response?: { data?: { message?: string } } };
       setMessage(err.response?.data?.message ?? '確定に失敗しました。');
     } finally {
       finalizingRef.current = false;
@@ -311,6 +363,17 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 text-white">
       {cards}
+      {conflict ? (
+        <MeasurementSheetConflictCard
+          conflict={conflict}
+          cells={draft.cells}
+          quantityInput={draft.quantityInput}
+          items={sheet?.template?.items ?? []}
+          showPieceNumber={false}
+          busy={busy}
+          onResolve={resolveConflict}
+        />
+      ) : null}
       {contextBanner}
       <InspectionDrawingCreateHeaderBand
         centerSlot={
@@ -342,7 +405,7 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
             <Button type="button" variant="secondary" onClick={() => void navigate(KIOSK_INSPECTION_DRAWING_LIBRARY_PATH)}>
               検査図面一覧
             </Button>
-            {sheet?.status === 'DRAFT' && !locked ? (
+            {sheet?.status === 'DRAFT' && !locked && !conflict ? (
               <Button
                 type="button"
                 variant="primary"

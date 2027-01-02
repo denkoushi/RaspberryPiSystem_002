@@ -2,12 +2,14 @@
  * 「部品測定」(キオスクの日程照会・テンプレ選択・テンプレ新規・記録表の編集・確定一覧と、管理の部品測定テンプレート)の
  * 操作の組み合わせ点検。端末は2台(A/B)で、同じ記録表を触る。
  *
- * 画面の模型: 端末ごとに、開いた時の記録表の写し・入力欄・保存済みの欄(savedCells)を持ち、読み直すまで古いまま。
- * 保存は編集画面と同じ関数(buildChangedResultsPayload / forgetUnconfirmedCells)で差分を作る。
+ * 画面の模型: 端末ごとに、開いた時の記録表の写しと、編集画面と同じ MeasurementSheetDraft を持ち、読み直すまで古いまま。
+ * 保存の中身、成功後の反映、返事が無い時、食い違いの後の選び直しは MeasurementSheetDraft が決める。
  * 個数は 0〜3、測定値は '1'・'2.5'・'10' だけを打つ。
  *
- * 見つけた不具合の決まり(COUNT_ONLY)は落とさず数える:
+ * 他の端末が保存して、この画面に出していない値・行・個数は、保存で消えない(食い違いとして断られ、何も変わらない):
  *   決まりE[他の端末の入力を見ていない端末の保存で消さない] / 決まりE2[他の端末が変えた個数を見ていない端末の保存で戻さない]
+ *
+ * 見つけた不具合の決まり(COUNT_ONLY)は落とさず数える:
  *   決まりB[同じ測定対象に同じテンプレの生きた記録表は1枚](同時に照会した時)
  *   決まりG[無効化は1回だけ成功する](同時に押した時)
  *   決まりJ[同時に開いた片方も断られない](測定対象のセッションがまだ無い時に同時に照会すると、片方が
@@ -55,13 +57,13 @@ const TIME_LIMIT_MS = positive(process.env.PART_MEASUREMENT_SEQUENCE_TIME_LIMIT_
 const KINDS = [
   'open', 'draftList', 'finalList', 'reload', 'leave', 'type', 'fill', 'qty', 'save', 'nfc', 'takeover',
   'finalize', 'cancel', 'invalidate', 'expire', 'append', 'pick', 'newTemplate', 'adminList', 'revise', 'retire',
-  'activate', 'bothOpen', 'bothInvalidate'
+  'activate', 'bothOpen', 'bothInvalidate', 'resolve'
 ] as const;
 type Kind = (typeof KINDS)[number];
 const WEIGHTS: Record<Kind, number> = {
   open: 6, draftList: 3, finalList: 2, reload: 2, leave: 1, type: 5, fill: 4, qty: 4, save: 7, nfc: 4, takeover: 3,
   finalize: 4, cancel: 1, invalidate: 2, expire: 3, append: 2, pick: 5, newTemplate: 1, adminList: 2, revise: 1,
-  retire: 1, activate: 1, bothOpen: 1, bothInvalidate: 1
+  retire: 1, activate: 1, bothOpen: 1, bothInvalidate: 1, resolve: 5
 };
 type Step = [Kind, number[]];
 const REPLAY: Array<{ id: string; steps: Step[] }> | undefined = process.env.PART_MEASUREMENT_SEQUENCE_REPLAY
@@ -81,9 +83,9 @@ const isDefect = (error: unknown, steps: Step[]) =>
   error instanceof Error &&
   (['TypeError', 'RangeError', 'ReferenceError'].includes(error.name) || error.message.includes('決まり'));
 
+const RULE_E = '決まりE[他の端末の入力を見ていない端末の保存で消さない]';
+const RULE_E2 = '決まりE2[他の端末が変えた個数を見ていない端末の保存で戻さない]';
 const COUNT_ONLY = {
-  E: '決まりE[他の端末の入力を見ていない端末の保存で消さない]',
-  E2: '決まりE2[他の端末が変えた個数を見ていない端末の保存で戻さない]',
   B: '決まりB[同じ測定対象に同じテンプレの生きた記録表は1枚]',
   G: '決まりG[無効化は1回だけ成功する]',
   J: '決まりJ[同時に開いた片方も断られない]'
@@ -95,15 +97,27 @@ const RESOURCE = '021';
 const FKOJUN = '10';
 const VALUES = ['1', '2.5', '10'];
 
+type Patch = {
+  quantity?: number;
+  results?: Array<{ pieceIndex: number; templateItemId: string; value: string | null }>;
+  base: { quantities?: Array<number | null>; results: Array<{ pieceIndex: number; templateItemId: string }> };
+};
+type Conflict = { quantity?: number | null; cells: Array<{ pieceIndex: number; templateItemId: string; value: string | null }> };
+type Draft = {
+  cells: Record<string, string>;
+  quantityInput: string;
+  reset(sheet: SheetDto): void;
+  buildPatch(items: { id: string }[]): Patch;
+  hasUnsaved(items: { id: string }[]): boolean;
+  merge(sheet: SheetDto, sent?: Patch): boolean;
+  markUnconfirmed(sent: Patch): void;
+  resolveConflict(conflict: Conflict, keep: 'saved' | 'mine'): void;
+};
 type Helpers = {
+  MeasurementSheetDraft: new () => Draft;
   resultKey(pieceIndex: number, itemId: string): string;
   parseQuantityInput(raw: string): number | null;
-  buildChangedResultsPayload(
-    qty: number, cells: Record<string, string>, items: { id: string }[], saved: Map<string, string | null | undefined>
-  ): Array<{ pieceIndex: number; templateItemId: string; value: string | null }>;
-  forgetUnconfirmedCells(
-    saved: Map<string, string | null | undefined>, sent: Array<{ pieceIndex: number; templateItemId: string }>, qty: number
-  ): void;
+  readMeasurementSheetConflict(e: unknown): Conflict | null;
   buildAppendTemplatePickState(params: {
     sheet: SheetDto; session: SessionDto; resourceCd: string; scheduleFkojun: string | null | undefined; clientKey: string;
   }): Promise<PickContext | null>;
@@ -135,18 +149,17 @@ type Candidate = { matchKind: PartMeasurementTemplateMatchKind; selectable: bool
 type EditView = {
   sheet: SheetDto;
   session: SessionDto;
-  cells: Record<string, string>;
-  qtyInput: string;
-  saved: Map<string, string | null | undefined>;
-  unsaved: boolean;
+  draft: Draft;
+  /** 食い違いで断られ、どちらを残すか選ぶのを待っている */
+  conflict: Conflict | null;
+  /** 保存の応答で他の端末の値が画面に入った回数。確定の保存で増えたら、画面は確定を送らない。 */
+  othersChanged: number;
   lockPrompt: boolean;
   lockedTag: string | null;
   fkojun: string | null | undefined;
-  /** この画面が一度でも表示した「欄=値」と、この画面で打った欄 */
+  /** この画面が一度でも表示した「欄=値」と個数 */
   shown: Set<string>;
   shownQuantities: Set<number | null>;
-  touched: Set<string>;
-  quantityTouched: boolean;
 };
 type Terminal = {
   key: string;
@@ -173,8 +186,12 @@ type MTemplate = {
   itemIds: string[];
 };
 
-type Fixed = { name: string; stage: number; steps: Step[]; known?: string[] };
+type Fixed = { name: string; stage: number; steps: Step[]; known?: string[]; conflicts?: number };
 const s = (kind: Kind, ...values: number[]): Step => [kind, values];
+/** 自動で作る並びの半分は、片方の画面が他方の保存を知らない所から始め、古い画面の保存まで届く回を増やす。 */
+const SHARED: Step[] = [
+  s('qty', 0, 2), s('save', 0, 0), s('expire', 0), s('open', 1), s('fill', 1, 1), s('save', 1, 0), s('expire', 1)
+];
 /** stage 0: 共通テンプレあり / 1: 流用の候補だけ / 2: 両方 */
 const FIXED: Fixed[] = [
   {
@@ -196,18 +213,31 @@ const FIXED: Fixed[] = [
       s('adminList', 0), s('retire', 0), s('open', 1)]
   },
   {
-    name: '期限切れのあと、古い画面の保存が他の端末の値を消す',
+    name: '期限切れのあと、古い画面が別の欄を保存しても他の端末の値は残る',
     stage: 0,
-    known: [COUNT_ONLY.E],
     steps: [s('open', 0), s('qty', 0, 1), s('save', 0, 0), s('expire', 0), s('open', 1), s('type', 1, 0, 0), s('save', 1, 0),
       s('expire', 1), s('type', 0, 1, 1), s('save', 0, 0), s('type', 0, 1, 2), s('save', 0, 0)]
   },
   {
-    name: '期限切れのあと、古い画面の保存が個数を戻して他の端末の行を消す',
+    name: '期限切れのあと、古い画面の同じ欄の保存は断り、保存済みの値か自分の値を選ぶ',
     stage: 0,
-    known: [COUNT_ONLY.E, COUNT_ONLY.E2],
+    conflicts: 2,
+    steps: [s('open', 0), s('qty', 0, 1), s('save', 0, 0), s('expire', 0), s('open', 1), s('type', 1, 0, 0), s('save', 1, 0),
+      s('expire', 1), s('type', 0, 0, 1), s('save', 0, 0), s('resolve', 0, 0), s('expire', 0), s('type', 1, 0, 2), s('save', 1, 0),
+      s('expire', 1), s('type', 0, 0, 1), s('save', 0, 0), s('resolve', 0, 1)]
+  },
+  {
+    name: '期限切れのあと、古い画面の別の欄の保存は個数を戻さない',
+    stage: 0,
     steps: [s('open', 0), s('qty', 0, 2), s('save', 0, 0), s('expire', 0), s('open', 1), s('qty', 1, 3), s('type', 1, 4, 0), s('save', 1, 0),
       s('expire', 1), s('type', 0, 0, 1), s('save', 0, 0)]
+  },
+  {
+    name: '期限切れのあと、古い画面の個数の変更は断り、他の端末の行を消さない',
+    stage: 0,
+    conflicts: 1,
+    steps: [s('open', 0), s('qty', 0, 2), s('save', 0, 0), s('expire', 0), s('open', 1), s('qty', 1, 3), s('type', 1, 4, 0), s('save', 1, 0),
+      s('expire', 1), s('qty', 0, 1), s('save', 0, 0), s('resolve', 0, 0)]
   }
 ];
 
@@ -223,7 +253,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
   const devices: Array<{ id: string; apiKey: string }> = [];
   const employee = { id: '', tag: `${PREFIX}-tag` };
   let generation = 0;
-  const stats = { runs: 0, saves: 0, commands: {} as Record<string, number>, refused: 0, known: {} as Record<string, number> };
+  const stats = {
+    runs: 0, saves: 0, commands: {} as Record<string, number>, refused: 0, known: {} as Record<string, number>,
+    /** 占有が切れた後にサーバーへ届いた測定値・個数の保存と、食い違いで断られた保存 */
+    expiredSaves: 0, conflicts: 0
+  };
 
   beforeAll(async () => {
     process.env.DATABASE_URL = url;
@@ -232,7 +266,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     const { registerPartMeasurementRoutes } = await import('../part-measurement/index.js');
     const helpers = await import('./helpers.js');
     const webSrc = resolve(process.cwd(), '../web/src');
-    web = (await import(`${webSrc}/features/part-measurement/kioskPartMeasurementEditHelpers`)) as Helpers;
+    web = {
+      ...(await import(`${webSrc}/features/part-measurement/kioskPartMeasurementEditHelpers`)),
+      ...(await import(`${webSrc}/features/part-measurement/measurementSheetDraft`))
+    } as Helpers;
     admin = (await import(`${webSrc}/features/part-measurement/admin/partMeasurementTemplateAdminFormModel`)) as AdminModel;
     ({ shouldCloneTemplateBeforeSheet: shouldClone } = await import(`${webSrc}/features/part-measurement/template-pick/sheetClonePolicy`));
     app = Fastify();
@@ -289,6 +326,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     sheets = new Map<string, MSheet>();
     templates = new Map<string, MTemplate>();
     knownSeen = new Set<string>();
+    /** 欄を最後に変えた(消した)端末。キーは「記録表:欄」 */
+    changedBy = new Map<string, number>();
     adminList: TemplateDto[] = [];
     fhincd = '';
     productNo = '';
@@ -365,19 +404,18 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     }
 
     syncCells(view: EditView, sheet: SheetDto) {
-      view.cells = {};
-      for (const r of sheet.results) if (r.value) view.cells[web.resultKey(r.pieceIndex, r.templateItemId)] = r.value;
-      view.saved = new Map(Object.entries(view.cells));
-      view.qtyInput = sheet.quantity != null ? String(sheet.quantity) : '';
-      view.unsaved = false;
-      view.touched.clear();
-      view.quantityTouched = false;
-      this.remember(view, sheet);
+      view.draft.reset(sheet);
+      view.conflict = null;
+      this.remember(view);
     }
 
-    remember(view: EditView, sheet: SheetDto) {
-      for (const [k, v] of Object.entries(view.cells)) view.shown.add(`${k}=${v}`);
-      view.shownQuantities.add(sheet.quantity);
+    /** 画面に出ている行の値と個数を覚える。 */
+    remember(view: EditView) {
+      const quantity = web.parseQuantityInput(view.draft.quantityInput);
+      for (const [k, v] of Object.entries(view.draft.cells)) {
+        if (v && Number(k.split(':')[0]) < (quantity ?? 0)) view.shown.add(`${k}=${v}`);
+      }
+      view.shownQuantities.add(quantity);
     }
 
     async load(t: number, sheetId: string, fkojun: string | null | undefined) {
@@ -385,96 +423,107 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       this.expectStatus(res, 200, '記録表の読み込み');
       const { sheet, session } = res.json() as { sheet: SheetDto; session: SessionDto };
       const view: EditView = {
-        sheet, session, cells: {}, qtyInput: '', saved: new Map(), unsaved: false, lockPrompt: false, lockedTag: null,
-        fkojun, shown: new Set(), shownQuantities: new Set(), touched: new Set(), quantityTouched: false
+        sheet, session, draft: new web.MeasurementSheetDraft(), conflict: null, othersChanged: 0, lockPrompt: false,
+        lockedTag: null, fkojun, shown: new Set(), shownQuantities: new Set()
       };
       this.syncCells(view, sheet);
       this.terminals[t]!.edit = view;
       this.terminals[t]!.pick = undefined;
     }
 
-    /** 画面を離れる前の保存。保存できなければ画面に残る(ロック中は破棄して離れる)。 */
+    /** 画面を離れる前の保存。保存できなければ画面に残る(ロック中と食い違いの確認中は破棄して離れる)。 */
     async leaveEdit(t: number) {
       const view = this.terminals[t]!.edit;
-      if (!view || view.sheet.status !== 'DRAFT' || !view.unsaved || view.lockPrompt) return true;
-      if (web.parseQuantityInput(view.qtyInput) === null) return false;
+      if (!view || view.sheet.status !== 'DRAFT' || view.lockPrompt || view.conflict) return true;
+      if (!view.draft.hasUnsaved(view.sheet.template.items)) return true;
+      if (web.parseQuantityInput(view.draft.quantityInput) === null) return false;
       return this.flush(t, 0);
     }
 
     /** lost 0: 届く / 1: 依頼が届かない / 2: 返事が届かない。成功を画面が受け取れたら true。 */
     async flush(t: number, lost: number) {
       const view = this.terminals[t]!.edit!;
-      const n = web.parseQuantityInput(view.qtyInput);
-      const items = view.sheet.template.items;
-      if (n === null) return false;
-      const results = web.buildChangedResultsPayload(n, view.cells, items, view.saved);
-      const forget = () => web.forgetUnconfirmedCells(view.saved, results, n);
+      if (web.parseQuantityInput(view.draft.quantityInput) === null) return false;
+      const patch = view.draft.buildPatch(view.sheet.template.items);
       if (lost === 1) {
-        forget();
+        view.draft.markUnconfirmed(patch);
         return false;
       }
       const sheetId = view.sheet.id;
       const model = this.sheets.get(sheetId)!;
-      const status = model.status !== 'DRAFT' || this.lockedFor(model, t) ? 409 : 200;
-      const res = await call('PATCH', `/sheets/${sheetId}`, this.terminals[t]!.key, {
-        quantity: n, results: results.length > 0 ? results : undefined
-      });
-      this.expectStatus(res, status, '保存');
-      if (status !== 200) {
-        forget();
-        if (res.json().errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') view.lockPrompt = true;
+      const blocked = model.status !== 'DRAFT' || this.lockedFor(model, t);
+      const writes = patch.quantity !== undefined || patch.results !== undefined;
+      if (writes && model.lock?.expired) stats.expiredSaves += 1;
+      const res = await call('PATCH', `/sheets/${sheetId}`, this.terminals[t]!.key, patch);
+      const conflict = web.readMeasurementSheetConflict({ response: { status: res.statusCode, data: res.json() } });
+      this.expectStatus(res, blocked || conflict ? 409 : 200, '保存');
+      if (blocked || conflict) {
+        if (conflict) this.checkConflict(t, sheetId, conflict);
+        if (lost === 2) view.draft.markUnconfirmed(patch);
+        else if (conflict) view.conflict = conflict;
+        else if (res.json().errorCode === 'PART_MEASUREMENT_EDIT_LOCKED') view.lockPrompt = true;
         return false;
       }
       stats.saves += 1;
-      this.applyPatch(t, sheetId, view, n, results);
+      this.applyPatch(t, sheetId, view, patch);
       if (lost === 2) {
-        forget();
+        view.draft.markUnconfirmed(patch);
         return false;
       }
       const { sheet, session } = res.json() as { sheet: SheetDto; session: SessionDto };
       view.sheet = sheet;
       view.session = session;
-      view.unsaved = false;
-      // 届いた入力は使い切る。以後に他の端末が変えた所を戻せば、知らずに上書きしたことになる。
-      view.touched.clear();
-      view.quantityTouched = false;
-      view.saved = new Map(
-        sheet.results.filter((r) => r.value).map((r) => [web.resultKey(r.pieceIndex, r.templateItemId), r.value])
-      );
+      if (view.draft.merge(sheet, patch)) view.othersChanged += 1;
+      this.remember(view);
       return true;
     }
 
-    applyPatch(
-      t: number, sheetId: string, view: EditView, n: number,
-      results: Array<{ pieceIndex: number; templateItemId: string; value: string | null }>
-    ) {
+    /** 食い違いは、他の端末が変えた所にだけ出て、サーバーの今の値を知らせる。表が変わらないことは verify が見る。 */
+    checkConflict(t: number, sheetId: string, conflict: Conflict) {
+      stats.conflicts += 1;
+      const model = this.sheets.get(sheetId)!;
+      const keys = conflict.cells.map((c) => web.resultKey(c.pieceIndex, c.templateItemId));
+      expect(conflict.cells.map((c) => c.value), '決まりK[食い違いは今の値を知らせる]')
+        .toEqual(keys.map((k) => model.results.get(k)?.value ?? null));
+      if (conflict.quantity !== undefined) expect(conflict.quantity, '決まりK[食い違いは今の値を知らせる]').toBe(model.quantity);
+      expect(
+        keys.some((k) => this.changedBy.get(`${sheetId}:${k}`) === 1 - t) || (conflict.quantity !== undefined && model.quantityBy === 1 - t),
+        `決まりK[他の端末が変えていない保存は断らない] ${JSON.stringify(conflict)}`
+      ).toBe(true);
+    }
+
+    applyPatch(t: number, sheetId: string, view: EditView, patch: Patch) {
       const model = this.sheets.get(sheetId)!;
       const destroy = (key: string) => {
         const old = model.results.get(key);
-        if (old && old.by !== t && !view.touched.has(key) && !view.shown.has(`${key}=${old.value}`)) {
-          this.known(COUNT_ONLY.E, `${sheetId}:${key}:${old.value}`);
+        if (old && old.by !== t && !view.shown.has(`${key}=${old.value}`)) {
+          throw new Error(`${RULE_E}: ${key}=${old.value} ${JSON.stringify(patch)}`);
         }
       };
-      if (
-        model.quantity !== n && model.quantityBy !== null && model.quantityBy !== t &&
-        !view.quantityTouched && !view.shownQuantities.has(model.quantity)
-      ) {
-        this.known(COUNT_ONLY.E2, `${sheetId}:${model.quantity}`);
+      const n = patch.quantity;
+      if (n !== undefined && model.quantity !== n) {
+        if (model.quantityBy !== null && model.quantityBy !== t && !view.shownQuantities.has(model.quantity)) {
+          throw new Error(`${RULE_E2}: ${model.quantity} ${JSON.stringify(patch)}`);
+        }
+        model.quantityBy = t;
+        model.quantity = n;
       }
-      if (model.quantity !== n) model.quantityBy = t;
-      model.quantity = n;
-      for (const key of [...model.results.keys()]) {
-        if (Number(key.split(':')[0]) >= n) {
-          if (!view.quantityTouched) destroy(key);
-          model.results.delete(key);
+      if (n !== undefined) {
+        for (const key of [...model.results.keys()]) {
+          if (Number(key.split(':')[0]) >= n) {
+            destroy(key);
+            model.results.delete(key);
+            this.changedBy.set(`${sheetId}:${key}`, t);
+          }
         }
       }
-      for (const r of results) {
+      for (const r of patch.results ?? []) {
         const key = web.resultKey(r.pieceIndex, r.templateItemId);
         if (model.results.get(key)?.value === (r.value ?? undefined)) continue;
         destroy(key);
         if (r.value === null) model.results.delete(key);
         else model.results.set(key, { value: r.value, by: t });
+        this.changedBy.set(`${sheetId}:${key}`, t);
       }
       model.lock = { by: t, expired: false };
     }
@@ -621,7 +670,21 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const terminal = this.terminals[t]!;
       const model = view ? this.sheets.get(view.sheet.id)! : undefined;
       const readOnly = !view || view.lockPrompt || view.sheet.status !== 'DRAFT';
+      // 食い違いの確認を出している間は、記録表を触れない
+      if (view?.conflict && ['type', 'fill', 'qty', 'save', 'finalize'].includes(kind)) return false;
       switch (kind) {
+        case 'resolve': {
+          if (!view?.conflict) return false;
+          const conflict = view.conflict;
+          view.draft.resolveConflict(conflict, (v[1] ?? 0) % 2 === 0 ? 'saved' : 'mine');
+          view.conflict = null;
+          // 確認に出した値と個数は、この画面が見た値
+          for (const c of conflict.cells) view.shown.add(`${web.resultKey(c.pieceIndex, c.templateItemId)}=${c.value}`);
+          if (conflict.quantity !== undefined) view.shownQuantities.add(conflict.quantity);
+          this.remember(view);
+          await this.flush(t, 0);
+          return true;
+        }
         case 'open':
           if (!(await this.leaveEdit(t))) return true;
           await this.open(t);
@@ -641,28 +704,25 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         case 'type':
         case 'fill': {
           if (readOnly) return false;
-          const count = web.parseQuantityInput(view.qtyInput) ?? 0;
+          const count = web.parseQuantityInput(view.draft.quantityInput) ?? 0;
           const keys = Array.from({ length: count }, (_, p) => view.sheet.template.items.map((i) => web.resultKey(p, i.id))).flat();
-          const targets = kind === 'fill' ? keys.filter((k) => !view.cells[k]) : keys.slice((v[1] ?? 0) % (keys.length || 1), ((v[1] ?? 0) % (keys.length || 1)) + 1);
+          const targets = kind === 'fill' ? keys.filter((k) => !view.draft.cells[k]) : keys.slice((v[1] ?? 0) % (keys.length || 1), ((v[1] ?? 0) % (keys.length || 1)) + 1);
           if (targets.length === 0) return false;
           // type の3つ目の値が 3 なら欄を消す
           const value = kind === 'type' && (v[2] ?? 0) % 4 === 3 ? '' : VALUES[(v[kind === 'type' ? 2 : 1] ?? 0) % 3]!;
           for (const k of targets) {
-            view.cells = { ...view.cells, [k]: value };
-            view.touched.add(k);
+            view.draft.cells = { ...view.draft.cells, [k]: value };
             view.shown.add(`${k}=${value}`);
           }
-          view.unsaved = true;
           return true;
         }
         case 'qty':
           if (readOnly) return false;
-          view.qtyInput = String((v[1] ?? 1) % 4);
-          view.quantityTouched = true;
-          view.unsaved = true;
+          view.draft.quantityInput = String((v[1] ?? 1) % 4);
+          view.shownQuantities.add((v[1] ?? 1) % 4);
           return true;
         case 'save':
-          if (!view || view.sheet.status !== 'DRAFT' || web.parseQuantityInput(view.qtyInput) === null) return false;
+          if (!view || view.sheet.status !== 'DRAFT' || web.parseQuantityInput(view.draft.quantityInput) === null) return false;
           await this.flush(t, (v[1] ?? 0) % 3);
           return true;
         case 'nfc': {
@@ -691,7 +751,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           view.sheet = res.json().sheet;
           view.session = res.json().session;
           view.lockPrompt = false;
-          this.syncCells(view, view.sheet);
+          view.draft.merge(view.sheet);
+          this.remember(view);
           if (view.lockedTag) {
             const patched = await call('PATCH', `/sheets/${view.sheet.id}`, terminal.key, { employeeTagUid: view.lockedTag });
             this.expectStatus(patched, 200, '引き継ぎ後の社員タグ');
@@ -699,17 +760,23 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
             view.sheet = patched.json().sheet;
             view.lockedTag = null;
           }
+          // 引き継いだ画面は、残っている入力をすぐ自動保存する
+          if (view.draft.hasUnsaved(view.sheet.template.items)) await this.flush(t, 0);
           return true;
         }
         case 'finalize': {
           if (!view || view.sheet.status !== 'DRAFT') return false;
-          const n = web.parseQuantityInput(view.qtyInput);
-          if (n === null || n < 1) return false;
+          const typed = web.parseQuantityInput(view.draft.quantityInput);
+          if (typed === null || typed < 1) return false;
+          const othersChanged = view.othersChanged;
           if (!(await this.flush(t, 0))) return true;
+          // 他の端末の値が画面に入ったら、確かめるまで確定を送らない
+          if (view.othersChanged !== othersChanged) return true;
           const m = model!;
+          const n = m.quantity ?? 0;
           const filled = Array.from({ length: n }, (_, p) => this.templates.get(m.templateId)!.itemIds.map((i) => web.resultKey(p, i)))
             .flat().every((k) => m.results.has(k));
-          const status = m.employee && filled ? 200 : 400;
+          const status = m.employee && n >= 1 && filled ? 200 : 400;
           const res = await call('POST', `/sheets/${view.sheet.id}/finalize`, terminal.key);
           this.expectStatus(res, status, '確定');
           if (status !== 200) return true;
@@ -883,7 +950,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         quantity: r.quantity,
         employee: r.employeeId !== null,
         lock: r.status === 'DRAFT' && r.editLockClientDeviceId ? this.terminals.findIndex((x) => x.deviceId === r.editLockClientDeviceId) : null,
-        results: r.results.map((x) => `${web.resultKey(x.pieceIndex, x.templateItemId)}=${x.value === null ? '' : String(x.value)}`).sort()
+        results: r.results.filter((x) => x.value !== null).map((x) => `${web.resultKey(x.pieceIndex, x.templateItemId)}=${String(x.value)}`).sort()
       }]));
       const expected = Object.fromEntries([...this.sheets].map(([id, m]) => [id, {
         status: m.status,
@@ -948,14 +1015,16 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     [fc.cloneMethod] = () => new Command(this.step);
   }
 
-  it.skipIf(REPLAY).each(FIXED)('決まった手順: $name', async ({ stage, steps, known = [] }) => {
+  it.skipIf(REPLAY).each(FIXED)('決まった手順: $name', async ({ stage, steps, known = [], conflicts = 0 }) => {
     const before = { ...stats.known };
+    const conflictsBefore = stats.conflicts;
     const t = await play(stage, async (screens) => {
       for (const step of steps) await screens.step(step);
     });
     expect(t.outcomes).toBe('o'.repeat(steps.length));
     const added = Object.keys(stats.known).filter((k) => stats.known[k]! > (before[k] ?? 0));
     expect(added.sort()).toEqual([...known].sort());
+    expect(stats.conflicts - conflictsBefore).toBe(conflicts);
   }, 120000);
 
   it.skipIf(REPLAY)('ランダムな操作の並び', async () => {
@@ -963,17 +1032,19 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     let other: unknown;
     let active: Promise<unknown> | undefined;
     let result: fc.RunDetails<unknown> | undefined;
+    const countsBefore = { expiredSaves: stats.expiredSaves, conflicts: stats.conflicts };
     const arbs = KINDS.flatMap((kind) => {
       const arb = fc.array(fc.nat(11), { minLength: 3, maxLength: 3 }).map((values) => new Command([kind, values]));
       return Array.from({ length: WEIGHTS[kind] }, () => arb);
     });
     try {
       result = await fc.check(
-        fc.asyncProperty(fc.nat(2), fc.commands(arbs, { maxCommands: MAX_COMMANDS, size: 'max' }), (stage, commands) => {
+        fc.asyncProperty(fc.nat(2), fc.boolean(), fc.commands(arbs, { maxCommands: MAX_COMMANDS, size: 'max' }), (stage, shared, commands) => {
           const running = play(stage, async (t) => {
             try {
               // 最初はどちらかの端末が日程を照会する
               await t.step(['open', [0, 0, 0]]);
+              if (shared) for (const step of SHARED) await t.step(step);
               await fc.asyncModelRun(() => ({ model: {}, real: t }), commands);
             } catch (error) {
               const steps = [...t.executed];
@@ -996,13 +1067,16 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       await active?.catch(() => undefined);
       emit({
         type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands, refused: stats.refused,
-        known: stats.known, interrupted: result?.interrupted ?? false,
+        known: stats.known, expiredSaves: stats.expiredSaves, conflicts: stats.conflicts, interrupted: result?.interrupted ?? false,
         failure: last ? describeFailure(last.error, last.steps) : null,
         error: other ? String(other instanceof Error ? other.message : other).slice(0, 600) : null
       });
     }
     if (last) throw last.error;
     if (other) throw other;
+    expect(stats.expiredSaves, '占有が切れた後の保存が起きている').toBeGreaterThan(countsBefore.expiredSaves);
+    expect(stats.conflicts, '食い違いが起きている').toBeGreaterThan(countsBefore.conflicts);
+    console.log(`占有切れの後の保存 ${stats.expiredSaves - countsBefore.expiredSaves}、食い違い ${stats.conflicts - countsBefore.conflicts}`);
   }, 900000);
 
   it.skipIf(!REPLAY)('渡された手順の再生', async () => {
