@@ -26,7 +26,8 @@
  *   - 移動票から開く経路、1つの製造orderに日程行が複数ある場合の行選び。
  *   - テンプレ作成・改版・照会の返事が届かない場合(返事の消失は保存と確定だけ)。
  */
-import fc from 'fast-check';
+import * as fc from 'fast-check';
+import type { AsyncCommand } from 'fast-check';
 import Fastify from 'fastify';
 import { resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -936,7 +937,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     return t;
   };
 
-  class Command implements fc.AsyncCommand<object, Screens> {
+  class Command implements AsyncCommand<object, Screens> {
     constructor(readonly step: Step) {}
     check = () => true;
     run = async (_model: object, real: Screens) => real.step(this.step);
