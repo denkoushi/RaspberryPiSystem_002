@@ -43,16 +43,13 @@ Pi5 の `E` の `authorized_keys` からこの鍵の行を消し、下の sudo �
 
 ### 0. 先に確かめる(通らなければ、ここで止めて理由を返す)
 
-Pi5 の `/opt/RaspberryPiSystem_002/infrastructure/docker/.env` を、値を表示せずに確かめる。2行とも `ok` になること。
-URL は `100.64.0.0/10` の住所の `http://<IPv4>:38081` だけを使える。入口は `.env` から token だけを読み、接続先は手順1の root の物から読む。
+Pi5 の `/etc/raspi-business-hermes-chat/compose.env`(`root 0600`、反映のたびに業務 API と同じ鍵が入る)を、値を表示せずに確かめる。`ok` になること。
+入口はこのファイルから token だけを読み、接続先は手順1の root の物から読む。`/opt/RaspberryPiSystem_002/infrastructure/docker/.env` の鍵は古いことがあるので使わない。
 
 ```bash
 sudo python3 - <<'PY'
-import ipaddress, re
-path = "/opt/RaspberryPiSystem_002/infrastructure/docker/.env"
+path = "/etc/raspi-business-hermes-chat/compose.env"
 values = dict(l.rstrip("\r\n").split("=", 1) for l in open(path) if "=" in l)
-url = re.fullmatch(r"""["']?http://([0-9.]+):38081/?["']?""", values.get("LOCAL_LLM_BASE_URL", ""))
-print("url", "ok" if url and ipaddress.ip_address(url[1]) in ipaddress.ip_network("100.64.0.0/10") else "ng")
 print("token", "ok" if values.get("LOCAL_LLM_SHARED_TOKEN", "").strip("\"'") else "ng")
 PY
 ```
@@ -60,7 +57,7 @@ PY
 ### 1. Pi5
 
 1. main の確認した版の `scripts/release-gate/pi5/ask_deepseek.py` を `/usr/local/lib/deepseek-ask/ask_deepseek.py` に `root:root 0644`(フォルダは `0755`)で置き、写した SHA を控える。アプリの反映では入らないので、直したら写し直す。
-2. `/etc/deepseek-ask/`(`root:root 0755`)と、接続先を1行で書いた `/etc/deepseek-ask/gateway`(`root:root 0644`、形は `http://<DGXの住所>:38081`)を作る。`.env` の値をそのまま写さず、DGX の住所であることを確かめて書く。DGX の住所が変わったらここも直す。
+2. `/etc/deepseek-ask/`(`root:root 0755`)と、接続先を1行で書いた `/etc/deepseek-ask/gateway`(`root:root 0644`、形は `http://<DGXの住所>:38081`)を作る。`.env` などの値をそのまま写さず、DGX の住所(`100.64.0.0/10` の IPv4)であることを確かめて書く。DGX の住所が変わったらここも直す。
 3. `visudo` で足す:
 
 ```text
