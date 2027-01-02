@@ -15,6 +15,12 @@ export function activeLoanConflict(message = 'この資産はすでに貸出中�
   return new ApiError(409, message, undefined, 'ASSET_ALREADY_ON_LOAN');
 }
 
+export function assertNoActiveLoans(active: number): void {
+  if (active > 0) {
+    throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+  }
+}
+
 export function mapActiveLoanCreateError(error: unknown, message?: string): never {
   if (isUniqueConstraintViolation(error)) {
     throw activeLoanConflict(message);

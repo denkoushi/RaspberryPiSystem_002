@@ -4,8 +4,9 @@ import type { ProductionScheduleAutoRankRequest, ProductionScheduleAutoRankRespo
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
-import { COMPLETED_PROGRESS_VALUE, PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
+import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
+import { isGrindingPlanningBoardRowCompleted } from './grinding-planning-board-projection.js';
 import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import {
   acquireUnifiedOrderSlotLockInTransaction,
@@ -27,10 +28,19 @@ export async function assignProductionScheduleOrderInTransaction(tx: Prisma.Tran
   await acquireProductionScheduleParentRowLockInTransaction(tx, rowId);
   const currentRow = await tx.csvDashboardRow.findFirst({
     where: { id: rowId, csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID },
-    select: { id: true, rowData: true }
+    select: {
+      id: true,
+      rowData: true,
+      productionScheduleProgress: { select: { isCompleted: true } },
+      productionScheduleExternalCompletion: { select: { isExternallyCompleted: true } }
+    }
   });
   if (!currentRow) {
     throw new ApiError(404, '対象の行が見つかりません');
+  }
+  const isCompleted = isGrindingPlanningBoardRowCompleted(currentRow);
+  if (isCompleted) {
+    throw new ApiError(409, '完了済みの行には順位を設定できません', undefined, 'COMPLETED_ITEM');
   }
   const lockedAssignment = await tx.productionScheduleOrderAssignment.findUnique({
     where: {
@@ -102,7 +112,6 @@ export async function assignProductionScheduleOrderInTransaction(tx: Prisma.Tran
   const lockedRowData = currentRow.rowData as Record<string, unknown>;
   const fseibanRaw = lockedRowData.FSEIBAN;
   const fseiban = typeof fseibanRaw === 'string' ? fseibanRaw.trim() : '';
-  const isCompleted = lockedRowData.progress === COMPLETED_PROGRESS_VALUE;
   const reorderDelta =
     typeof lockedAssignment?.orderNumber === 'number' ? orderNumber - lockedAssignment.orderNumber : null;
   await dueManagementLearningEventRepository.saveOutcomeEvent({

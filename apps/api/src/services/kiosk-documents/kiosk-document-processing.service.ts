@@ -1,3 +1,4 @@
+import type { KioskDocument, Prisma } from '@prisma/client';
 import { ApiError } from '../../lib/errors.js';
 import { logger } from '../../lib/logger.js';
 import { InferenceDeferredError } from '../inference/ports/text-completion.port.js';
@@ -84,8 +85,7 @@ export class KioskDocumentProcessingService {
           labels.summaryCandidates
         );
 
-        const previous = await this.repo.findById(documentId);
-        await this.repo.update(documentId, {
+        const buildCompletionUpdate = (previous: KioskDocument | null): Prisma.KioskDocumentUpdateInput => ({
           extractedText: mergedText,
           ocrEngine,
           ocrStatus: 'COMPLETED',
@@ -101,7 +101,7 @@ export class KioskDocumentProcessingService {
           confidenceProcessName: labels.confidence.processName ?? null,
           confidenceResourceCd: labels.confidence.resourceCd ?? null,
           confidenceDocumentNumber: labels.confidence.documentNumber ?? null,
-          documentCategory: labels.candidates.documentCategory ?? null,
+          documentCategory: previous?.documentCategory || labels.candidates.documentCategory || null,
           candidateDocumentNumber: labels.candidates.documentNumber ?? null,
           summaryCandidate1: summaryCandidate1 ?? null,
           summaryCandidate2: summaryCandidate2 ?? null,
@@ -112,6 +112,12 @@ export class KioskDocumentProcessingService {
           confirmedProcessName: previous?.confirmedProcessName ?? (canAutoConfirm(labels.confidence.processName) ? labels.candidates.processName ?? null : null),
           confirmedResourceCd: previous?.confirmedResourceCd ?? (canAutoConfirm(labels.confidence.resourceCd) ? labels.candidates.resourceCd ?? null : null),
         });
+        if (this.repo.updateLocked) {
+          await this.repo.updateLocked(documentId, buildCompletionUpdate);
+        } else {
+          const previous = await this.repo.findById(documentId);
+          await this.repo.update(documentId, buildCompletionUpdate(previous));
+        }
 
         await this.indexer.refreshDocumentIndex(documentId);
         return;

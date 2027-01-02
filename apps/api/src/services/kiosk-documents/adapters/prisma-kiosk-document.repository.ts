@@ -132,6 +132,17 @@ export class PrismaKioskDocumentRepository implements KioskDocumentRepositoryPor
     return prisma.kioskDocument.update({ where: { id }, data });
   }
 
+  async updateLocked(
+    id: string,
+    buildData: (latest: KioskDocument | null) => Prisma.KioskDocumentUpdateInput
+  ): Promise<KioskDocument> {
+    return prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "KioskDocument" WHERE "id" = ${id} FOR UPDATE`;
+      const latest = await tx.kioskDocument.findUnique({ where: { id } });
+      return tx.kioskDocument.update({ where: { id }, data: buildData(latest) });
+    });
+  }
+
   async createMetadataHistory(data: Prisma.KioskDocumentMetadataHistoryCreateInput): Promise<void> {
     await prisma.kioskDocumentMetadataHistory.create({ data });
   }

@@ -55,7 +55,6 @@ const COUNT_ONLY = {
   F: '決まりF[外すで、画面に出ているのと違うタグが外れる]',
   S: '決まりS[開いたままの入力欄の保存で、ほかの端末の変更が戻る]',
   M: '決まりM[管理番号の重複なのにRFIDタグの重複と出る]',
-  L: '決まりL[持出中の物を削除できる]',
 } as const;
 
 type DeskKind = 'employee' | 'item' | 'instrument' | 'rigging';
@@ -507,12 +506,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           const res = await call('DELETE', `/kiosk/tag-desk/${PATHS[deskKind]}/${id}`);
           let expected: number[] = [];
           if (!entry) expected = [404];
-          else if (entry.loan && (deskKind === 'employee' || deskKind === 'item')) expected = [400];
+          else if (entry.loan) expected = [400];
           else if (entry.inspections > 0) expected = [400, 409];
-          else if (entry.loan && res.statusCode >= 400) expected = [400, 409];
           if (!this.judge(res, expected, '削除')) return true;
           stats.saves += 1;
-          if (entry!.loan) this.known('L', `${deskKind}|${id}`);
           this.records.delete(id);
           terminal.form = null;
           terminal.selection = null;
@@ -693,9 +690,12 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       ],
     },
     {
-      name: '持出中の計測機器を削除する',
+      name: '持出中の計測機器と吊具は削除できない',
       stage: 2,
-      steps: [['tab', [0, 2]], ['select', [0, 0]], ['edit', [0]], ['remove', [0]]],
+      steps: [
+        ['tab', [0, 2]], ['select', [0, 0]], ['edit', [0]], ['remove', [0]], ['cancel', [0]],
+        ['tab', [0, 3]], ['select', [0, 0]], ['edit', [0]], ['remove', [0]],
+      ],
     },
   ];
 

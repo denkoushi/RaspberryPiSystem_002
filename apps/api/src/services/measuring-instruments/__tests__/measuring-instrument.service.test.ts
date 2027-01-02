@@ -26,10 +26,13 @@ vi.mock('../../../lib/prisma.js', () => ({
 describe('MeasuringInstrumentService', () => {
   let service: MeasuringInstrumentService;
   const tx = {
+    $queryRaw: vi.fn(),
     machineNfcTag: { findUnique: vi.fn() },
+    loan: { count: vi.fn() },
     measuringInstrument: {
       create: vi.fn(),
       update: vi.fn(),
+      delete: vi.fn(),
     },
     measuringInstrumentTag: {
       findUnique: vi.fn(),
@@ -122,5 +125,37 @@ describe('MeasuringInstrumentService', () => {
         managementNumber: 'M-003',
       })
     ).rejects.toThrow('RFIDタグUIDが重複しています');
+  });
+
+  it('delete は行ロック後に未返却貸出がある場合は400 ACTIVE_LOANSで拒否し削除しない', async () => {
+    tx.$queryRaw.mockResolvedValue([{ id: 'inst-1' }]);
+    tx.loan.count.mockResolvedValue(1);
+
+    await expect(service.delete('inst-1')).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'ACTIVE_LOANS',
+    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.loan.count).toHaveBeenCalledWith({
+      where: { measuringInstrumentId: 'inst-1', returnedAt: null, cancelledAt: null },
+    });
+    expect(tx.measuringInstrument.delete).not.toHaveBeenCalled();
+  });
+
+  it('delete は対象行が存在しない場合は404を返す', async () => {
+    tx.$queryRaw.mockResolvedValue([]);
+
+    await expect(service.delete('missing')).rejects.toMatchObject({ statusCode: 404 });
+    expect(tx.loan.count).not.toHaveBeenCalled();
+    expect(tx.measuringInstrument.delete).not.toHaveBeenCalled();
+  });
+
+  it('delete は未返却貸出が0件なら削除する', async () => {
+    tx.$queryRaw.mockResolvedValue([{ id: 'inst-1' }]);
+    tx.loan.count.mockResolvedValue(0);
+    tx.measuringInstrument.delete.mockResolvedValue({ id: 'inst-1' });
+
+    await expect(service.delete('inst-1')).resolves.toEqual({ id: 'inst-1' });
+    expect(tx.measuringInstrument.delete).toHaveBeenCalledWith({ where: { id: 'inst-1' } });
   });
 });

@@ -27,7 +27,9 @@ vi.mock('../../../lib/prisma.js', () => ({
 describe('RiggingGearService', () => {
   let service: RiggingGearService;
   const tx = {
+    $queryRaw: vi.fn(),
     machineNfcTag: { findUnique: vi.fn() },
+    loan: { count: vi.fn() },
     riggingGear: {
       create: vi.fn(),
       update: vi.fn(),
@@ -38,6 +40,7 @@ describe('RiggingGearService', () => {
       deleteMany: vi.fn(),
     },
     riggingInspectionRecord: {
+      count: vi.fn(),
       deleteMany: vi.fn(),
     },
   };
@@ -91,5 +94,40 @@ describe('RiggingGearService', () => {
     expect(tx.riggingGearTag.create).toHaveBeenCalledWith({
       data: { riggingGearId: 'gear-1', rfidTagUid: 'RIG-NEW' },
     });
+  });
+
+  it('delete は行ロック後に未返却貸出がある場合は400 ACTIVE_LOANSで拒否し削除しない', async () => {
+    tx.$queryRaw.mockResolvedValue([{ id: 'gear-1' }]);
+    tx.loan.count.mockResolvedValue(2);
+
+    await expect(service.delete('gear-1')).rejects.toMatchObject({
+      statusCode: 400,
+      code: 'ACTIVE_LOANS',
+    });
+    expect(tx.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(tx.loan.count).toHaveBeenCalledWith({
+      where: { riggingGearId: 'gear-1', returnedAt: null, cancelledAt: null },
+    });
+    expect(tx.riggingGearTag.deleteMany).not.toHaveBeenCalled();
+    expect(tx.riggingGear.delete).not.toHaveBeenCalled();
+  });
+
+  it('delete は対象行が存在しない場合は404を返す', async () => {
+    tx.$queryRaw.mockResolvedValue([]);
+
+    await expect(service.delete('missing')).rejects.toMatchObject({ statusCode: 404 });
+    expect(tx.loan.count).not.toHaveBeenCalled();
+    expect(tx.riggingGear.delete).not.toHaveBeenCalled();
+  });
+
+  it('delete は未返却貸出と点検記録が0件なら削除する', async () => {
+    tx.$queryRaw.mockResolvedValue([{ id: 'gear-1' }]);
+    tx.loan.count.mockResolvedValue(0);
+    tx.riggingInspectionRecord.count.mockResolvedValue(0);
+    tx.riggingGear.delete.mockResolvedValue({ id: 'gear-1' });
+
+    await expect(service.delete('gear-1')).resolves.toEqual({ id: 'gear-1' });
+    expect(tx.riggingGearTag.deleteMany).toHaveBeenCalledWith({ where: { riggingGearId: 'gear-1' } });
+    expect(tx.riggingGear.delete).toHaveBeenCalledWith({ where: { id: 'gear-1' } });
   });
 });

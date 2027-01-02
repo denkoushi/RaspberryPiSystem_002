@@ -239,4 +239,40 @@ describe('kiosk tag desk', () => {
     expect(removed.statusCode).toBe(200);
     expect(await prisma.riggingGear.findUnique({ where: { id: gearId } })).toBeNull();
   });
+
+  it('refuses deleting measuring instruments and rigging gears while on loan and allows deletion after return', async () => {
+    const employee = await createTestEmployee();
+    const instrument = await prisma.measuringInstrument.create({ data: { name: `貸出計測 ${run}`, managementNumber: `TDL-MI-${run}` } });
+    const gear = await prisma.riggingGear.create({ data: { name: `貸出吊具 ${run}`, managementNumber: `TDL-RG-${run}` } });
+    const instrumentLoan = await prisma.loan.create({ data: { employeeId: employee.id, measuringInstrumentId: instrument.id } });
+    const gearLoan = await prisma.loan.create({ data: { employeeId: employee.id, riggingGearId: gear.id } });
+
+    try {
+      const blockedInstrument = await app.inject({ method: 'DELETE', url: `/api/kiosk/tag-desk/measuring-instruments/${instrument.id}`, headers: headers() });
+      expect(blockedInstrument.statusCode).toBe(400);
+      expect(blockedInstrument.json().errorCode).toBe('ACTIVE_LOANS');
+      expect(await prisma.measuringInstrument.findUnique({ where: { id: instrument.id } })).not.toBeNull();
+
+      const blockedGear = await app.inject({ method: 'DELETE', url: `/api/kiosk/tag-desk/rigging-gears/${gear.id}`, headers: headers() });
+      expect(blockedGear.statusCode).toBe(400);
+      expect(blockedGear.json().errorCode).toBe('ACTIVE_LOANS');
+      expect(await prisma.riggingGear.findUnique({ where: { id: gear.id } })).not.toBeNull();
+
+      await prisma.loan.update({ where: { id: instrumentLoan.id }, data: { returnedAt: new Date() } });
+      await prisma.loan.update({ where: { id: gearLoan.id }, data: { returnedAt: new Date() } });
+
+      const deletedInstrument = await app.inject({ method: 'DELETE', url: `/api/kiosk/tag-desk/measuring-instruments/${instrument.id}`, headers: headers() });
+      expect(deletedInstrument.statusCode).toBe(200);
+      expect(await prisma.measuringInstrument.findUnique({ where: { id: instrument.id } })).toBeNull();
+
+      const deletedGear = await app.inject({ method: 'DELETE', url: `/api/kiosk/tag-desk/rigging-gears/${gear.id}`, headers: headers() });
+      expect(deletedGear.statusCode).toBe(200);
+      expect(await prisma.riggingGear.findUnique({ where: { id: gear.id } })).toBeNull();
+    } finally {
+      await prisma.loan.deleteMany({ where: { id: { in: [instrumentLoan.id, gearLoan.id] } } });
+      await prisma.measuringInstrument.deleteMany({ where: { id: instrument.id } });
+      await prisma.riggingGear.deleteMany({ where: { id: gear.id } });
+      await prisma.employee.deleteMany({ where: { id: employee.id } });
+    }
+  });
 });

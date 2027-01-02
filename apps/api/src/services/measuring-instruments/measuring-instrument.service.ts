@@ -4,6 +4,7 @@ import type { MeasuringInstrument, MeasuringInstrumentStatus } from '@prisma/cli
 import { isForeignKeyViolation, throwIfPrismaNotFound } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { assertNoActiveLoans } from '../loan/loan-concurrency.js';
 
 export interface MeasuringInstrumentCreateInput {
   name: string;
@@ -156,8 +157,23 @@ export class MeasuringInstrumentService {
 
   async delete(id: string): Promise<MeasuringInstrument> {
     try {
-      return await prisma.measuringInstrument.delete({ where: { id } });
+      return await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "MeasuringInstrument" WHERE "id" = ${id} FOR UPDATE
+        `;
+        if (locked.length === 0) {
+          throw new ApiError(404, '計測機器が見つかりません');
+        }
+        const activeLoans = await tx.loan.count({
+          where: { measuringInstrumentId: id, returnedAt: null, cancelledAt: null }
+        });
+        assertNoActiveLoans(activeLoans);
+        return await tx.measuringInstrument.delete({ where: { id } });
+      });
     } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
       throwIfPrismaNotFound(error, '計測機器が見つかりません');
       if (isForeignKeyViolation(error)) {
         const count = await prisma.inspectionRecord.count({ where: { measuringInstrumentId: id } });

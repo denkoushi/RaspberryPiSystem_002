@@ -13,6 +13,7 @@ type Assignment = { csvDashboardRowId: string; location: string; siteKey: string
 let committed: Assignment[];
 let events: unknown[];
 let rowResources: Record<string, string>;
+let rowCompleted: Record<string, 'manual' | 'external'>;
 let locks: unknown[][];
 let writes: Assignment[];
 const request = { resourceCd: '305', locationKey: '第2工場', actorLocationKey: 'actor', assignments: [
@@ -21,7 +22,7 @@ const request = { resourceCd: '305', locationKey: '第2工場', actorLocationKey
 
 beforeEach(() => {
   vi.clearAllMocks();
-  committed = []; events = []; locks = []; writes = []; rowResources = { a: '305', b: '305' };
+  committed = []; events = []; locks = []; writes = []; rowResources = { a: '305', b: '305' }; rowCompleted = {};
   // An isolated transactional working copy: only a fulfilled callback commits writes/events.
   vi.mocked(prisma.$transaction).mockImplementation((async (callback: (tx: Prisma.TransactionClient) => Promise<unknown>) => {
     let pending = structuredClone(committed);
@@ -30,7 +31,12 @@ beforeEach(() => {
       $executeRaw: vi.fn(async (...args: unknown[]) => { locks.push(args); return 1; }),
       csvDashboardRow: { findFirst: vi.fn(async ({ where }: { where: { id: string } }) => {
         expect(locks.length).toBeGreaterThan(0);
-        return where.id in rowResources ? { id: where.id, rowData: { FSIGENCD: rowResources[where.id], FSEIBAN: ' S1 ' } } : null;
+        return where.id in rowResources ? {
+          id: where.id,
+          rowData: { FSIGENCD: rowResources[where.id], FSEIBAN: ' S1 ' },
+          productionScheduleProgress: rowCompleted[where.id] === 'manual' ? { isCompleted: true } : null,
+          productionScheduleExternalCompletion: rowCompleted[where.id] === 'external' ? { isExternallyCompleted: true } : null
+        } : null;
       }) },
       productionScheduleOrderAssignment: {
         findUnique: vi.fn(async ({ where }: { where: { csvDashboardRowId_location: { csvDashboardRowId: string; location: string } } }) =>
@@ -158,6 +164,24 @@ describe('atomic auto rank', () => {
     expect(committed).toHaveLength(1);
     expect(committed[0].orderNumber).toBe(1);
     expect(events[0]).toMatchObject({ metadata: { previousOrderNumber: 8, nextOrderNumber: 1, reorderDelta: -7 } });
+  });
+
+  it.each(['manual', 'external'] as const)('rejects assigning a rank to a %s-completed row without writing', async (kind) => {
+    rowCompleted.a = kind;
+    await expect(prisma.$transaction(tx => assignProductionScheduleOrderInTransaction(tx, {
+      rowId: 'a', resourceCd: '305', orderNumber: 1, locationKey: '第2工場', actorLocationKey: 'actor'
+    }))).rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    expect(writes).toEqual([]);
+    expect(committed).toEqual([]);
+    expect(events).toEqual([]);
+  });
+
+  it('rolls back earlier rows when auto-rank hits a completed row', async () => {
+    rowCompleted.b = 'manual';
+    await expect(autoRankProductionScheduleOrder(request)).rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    expect(writes).toHaveLength(1);
+    expect(committed).toEqual([]);
+    expect(events).toEqual([]);
   });
 
 });

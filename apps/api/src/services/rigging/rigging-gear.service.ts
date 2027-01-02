@@ -2,6 +2,7 @@ import { assertMachineNfcUidAvailable } from '../../lib/nfc-uid-availability.js'
 import { isForeignKeyViolation } from '../../lib/prisma-errors.js';
 import { prisma } from '../../lib/prisma.js';
 import { ApiError } from '../../lib/errors.js';
+import { assertNoActiveLoans } from '../loan/loan-concurrency.js';
 import { RiggingStatus, type Prisma } from '@prisma/client';
 
 export interface RiggingGearInput {
@@ -130,6 +131,16 @@ export class RiggingGearService {
   async delete(id: string) {
     try {
       return await prisma.$transaction(async (tx) => {
+        const locked = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT "id" FROM "RiggingGear" WHERE "id" = ${id} FOR UPDATE
+        `;
+        if (locked.length === 0) {
+          throw new ApiError(404, '吊具が見つかりません');
+        }
+        const activeLoans = await tx.loan.count({
+          where: { riggingGearId: id, returnedAt: null, cancelledAt: null }
+        });
+        assertNoActiveLoans(activeLoans);
         if (await tx.riggingInspectionRecord.count({ where: { riggingGearId: id } })) {
           throw new ApiError(409, '点検記録のある吊具は削除できません');
         }
@@ -137,6 +148,9 @@ export class RiggingGearService {
         return tx.riggingGear.delete({ where: { id } });
       });
     } catch (error) {
+      if (error instanceof ApiError) {
+        throw error;
+      }
       if (isForeignKeyViolation(error)) {
         throw new ApiError(409, '点検記録のある吊具は削除できません');
       }

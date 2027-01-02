@@ -16,6 +16,7 @@ import { TAG_DESK_KINDS, TagDeskService } from '../../services/tag-desk/tag-desk
 import { EmployeeService } from '../../services/tools/employee.service.js';
 import { ItemService } from '../../services/tools/item.service.js';
 import { LoanService } from '../../services/tools/loan.service.js';
+import { assertNoActiveLoans } from '../../services/loan/loan-concurrency.js';
 import { baseItemSchema } from '../tools/items/schemas.js';
 import { instrumentBaseSchema } from '../measuring-instruments/schemas.js';
 import { riggingGearBaseSchema } from '../rigging/schemas.js';
@@ -148,8 +149,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/employees/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
-    const active = await loans.countActiveLoansForEmployee(id);
-    if (active > 0) throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+    assertNoActiveLoans(await loans.countActiveLoansForEmployee(id));
     return { employee: await employees.delete(id).catch(notFoundAs('社員が見つかりません')) };
   });
 
@@ -164,8 +164,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/items/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
-    const active = await loans.countActiveLoansForItem(id);
-    if (active > 0) throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+    assertNoActiveLoans(await loans.countActiveLoansForItem(id));
     return { item: await items.delete(id).catch(notFoundAs('工具が見つかりません')) };
   });
 

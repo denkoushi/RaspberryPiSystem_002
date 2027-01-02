@@ -2284,29 +2284,40 @@ describe('Kiosk Production Schedule API', () => {
     });
     const row1 = rows.find((r) => (r.rowData as any).ProductNo === '0000');
     const row2 = rows.find((r) => (r.rowData as any).ProductNo === '0001');
-    const row3 = rows.find((r) => (r.rowData as any).ProductNo === '0002');
+    // ProductNo: '0002' は完了済みのため、未完了の資源2行を作成して順位を付与する
+    const row3 = await prisma.csvDashboardRow.create({
+      data: {
+        csvDashboardId: DASHBOARD_ID,
+        occurredAt: new Date(),
+        dataHash: 'hash-order-usage-r2',
+        rowData: { ProductNo: '0099', FSEIBAN: 'B', FHINCD: 'X', FSIGENCD: '2', FKOJUN: '10', progress: '' }
+      }
+    });
     expect(row1).toBeDefined();
     expect(row2).toBeDefined();
     expect(row3).toBeDefined();
 
-    await app.inject({
+    const res1 = await app.inject({
       method: 'PUT',
       url: `/api/kiosk/production-schedule/${row1?.id}/order`,
       headers: { 'x-client-key': CLIENT_KEY },
       payload: { resourceCd: '1', orderNumber: 1 }
     });
-    await app.inject({
+    expect(res1.statusCode).toBe(200);
+    const res2 = await app.inject({
       method: 'PUT',
       url: `/api/kiosk/production-schedule/${row2?.id}/order`,
       headers: { 'x-client-key': CLIENT_KEY },
       payload: { resourceCd: '1', orderNumber: 2 }
     });
-    await app.inject({
+    expect(res2.statusCode).toBe(200);
+    const res3 = await app.inject({
       method: 'PUT',
-      url: `/api/kiosk/production-schedule/${row3?.id}/order`,
+      url: `/api/kiosk/production-schedule/${row3.id}/order`,
       headers: { 'x-client-key': CLIENT_KEY },
       payload: { resourceCd: '2', orderNumber: 1 }
     });
+    expect(res3.statusCode).toBe(200);
 
     const filteredRes = await app.inject({
       method: 'GET',

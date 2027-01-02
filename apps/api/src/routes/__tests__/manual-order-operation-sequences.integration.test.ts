@@ -7,8 +7,6 @@
  * 順位の選択肢と自動順位の組み立ては、画面が export している関数をそのまま使う。
  *
  * 既知の不具合のため、次の決まりは数えるだけ(落とさず、OPSEQ_RESULT の known に件数を出す):
- * - 決まりG「完了した行は順位を持たない」: 順位の保存は完了を見ないので、古い画面から完了済みの行に順位を付けられる
- *   (production-schedule-auto-rank.service.ts の assignProductionScheduleOrderInTransaction)。番号が塞がったまま残る。
  * - 決まりE のうち「2台が同じ資源2つ以上を逆の並びで同時に割り当てる」: 片方は「割り当て済み」(409)ではなく
  *   P2034 の 503 になる(manual-order-resource-assignment.service.ts の replaceManualOrderResourceAssignmentsForDevice)。
  *   データは通った側だけが残る。時々しか起きないので決まった手順は無い。
@@ -89,6 +87,7 @@ const taken = (m: Model, row: number, n: number) =>
   m.orders.some((order, i) => i !== row && order === n && ROWS[i]!.resourceCd === ROWS[row]!.resourceCd);
 
 function save(m: Model, row: number, n: number | null): Expected {
+  if (n !== null && m.done[row]) return { status: 409, code: 'COMPLETED_ITEM' };
   if (n !== null && taken(m, row, n)) return { status: 409, code: 'ORDER_NUMBER_CONFLICT' };
   m.orders[row] = n;
   return { status: 200 };
@@ -108,6 +107,7 @@ function complete(m: Model, row: number, done: boolean): Expected {
 function auto(m: Model, list: { row: number; n: number }[]): Expected {
   const next = copy(m);
   for (const { row, n } of [...list].sort((a, b) => ROWS[a.row]!.id.localeCompare(ROWS[b.row]!.id))) {
+    if (next.done[row]) return { status: 409, code: 'COMPLETED_ITEM' };
     if (next.orders[row] != null) {
       if (next.orders[row] !== n) return { status: 409, code: 'AUTO_RANK_ROW_ALREADY_ASSIGNED' };
       continue;
@@ -297,8 +297,9 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       const expectLegacy = m.cards.every((cds) => cds.length === 0) && m.orders.some((order) => order != null);
       if (legacy !== expectLegacy) throw new Error(`決まりD[旧データの端末カード]: ${told} 期待=${expectLegacy} 実際=${legacy}`);
 
-      if (m.orders.some((order, i) => order != null && m.done[i])) stats.known['決まりG[完了した行は順位を持たない]'] =
-        (stats.known['決まりG[完了した行は順位を持たない]'] ?? 0) + 1;
+      if (m.orders.some((order, i) => order != null && m.done[i])) {
+        throw new Error(`決まりG[完了した行は順位を持たない]: ${told} orders=${m.orders.join(',')} done=${m.done.join(',')}`);
+      }
     }
 
     private note(response: Response) {
@@ -482,8 +483,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       [['自動順位', [2, 0, 0, 0]], ['完了', [2, 1]], ['完了', [2, 1]]], 'ooo'],
     ['古い画面の自動順位は何も付けずに断る',
       [['順位', [0, 4, 1, 0]], ['自動順位', [1, 0, 0, 0]]], 'o-'],
-    ['完了した行に古い画面から順位を付ける(数えるだけの決まり)',
-      [['完了', [0, 0]], ['順位', [1, 0, 1, 0]]], 'oo'],
+    ['完了した行に古い画面から順位を付けると断られる',
+      [['完了', [0, 0]], ['順位', [1, 0, 1, 0]]], 'o-'],
   ];
   it.skipIf(REPLAY).each(FIXED)('決まった手順: %s', async (_name, steps, outcomes) => {
     const t = await play(async (terminals) => { for (const step of steps) await terminals.step(step); });

@@ -26,5 +26,9 @@ export interface KioskDocumentRepositoryPort {
   listPendingProcessing(limit: number): Promise<KioskDocument[]>;
   delete(id: string): Promise<void>;
   update(id: string, data: Prisma.KioskDocumentUpdateInput): Promise<KioskDocument>;
+  updateLocked?(
+    id: string,
+    buildData: (latest: KioskDocument | null) => Prisma.KioskDocumentUpdateInput
+  ): Promise<KioskDocument>;
   createMetadataHistory(data: Prisma.KioskDocumentMetadataHistoryCreateInput): Promise<void>;
 }
