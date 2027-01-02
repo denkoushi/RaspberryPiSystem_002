@@ -12,16 +12,16 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 | Metric | Count |
 |--------|------:|
 | Documents | 887 |
-| Total lines | 205668 |
-| Total bytes | 18113411 |
+| Total lines | 205672 |
+| Total bytes | 18115804 |
 | With frontmatter | 383 |
 | With status | 180 |
 | source_of_truth declared | 118 |
 | References to EXEC_PLAN.md | 57 |
 | Question-mark corruption documents | 2 |
 | Replacement-character documents | 1 |
-| Long-line documents | 53 |
-| Local links | 6140 |
+| Long-line documents | 54 |
+| Local links | 6141 |
 | Broken local links | 60 |
 | Documents over 1,000 lines | 29 |
 | Documents over 3,000 lines | 6 |
@@ -79,6 +79,7 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 - `docs/archive/runbooks/zero2w-tanaban-edge-setup.md` (77:1044)
 - `docs/decisions/ADR-20260707-assembly-kiosk-record-approval-and-ui-consistency.md` (43:1010, 44:1002, 49:1214)
 - `docs/decisions/ADR-20260930-pi4-sd-card-backup.md` (20:2098, 30:1277, 38:1322)
+- `docs/guides/operation-sequence-check.md` (34:1001)
 - `docs/guides/verification-checklist.md` (614:1641)
 - `docs/knowledge-base/KB-297-kiosk-due-management-workflow.md` (244:1429, 246:1056, 255:1224)
 - `docs/knowledge-base/KB-313-kiosk-documents.md` (139:1274, 159:1186)
@@ -90,7 +91,6 @@ Tracked text documentation files from docs/, root AI entrypoints, .agent/PLANS.m
 - `docs/plans/2026-11-07-later-process-pieces.md` (139:1450, 152:1601)
 - `docs/plans/android-haizen-shell-ocr-execplan.md` (66:1550)
 - `docs/plans/assembly-check-sheet-execplan.md` (7:1057, 240:1145, 264:1662)
-- `docs/plans/assembly-torque-wrench-traceability-execplan.md` (10:1434, 447:1055)
 
 ## Broken Local Links
 

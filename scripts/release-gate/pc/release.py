@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Run by agent: release.py run|verify|start <sha>, or wait <sha> --run-id <id>.
+"""Run by agent: release.py run|verify <sha>, or wait <sha> --run-id <id>.
 
-run: holds PC merges, then verify, start and wait. 0 deployed, 1 failed or unfinished, 2 refused.
+run: holds PC merges, then the operation gate, verify, start and wait.
+0 deployed, 1 new failures in the gate, failed or unfinished, 2 refused or the gate could not run.
 
-verify: 0 passed, 1 failed, 2 refused, 3 busy, 255 unreachable.
-start: 0 started, 2 refused, 255 unreachable. wait: 0 deployed, 1 failed or not within the limit.
+verify: 0 passed, 1 failed, 2 refused, 3 busy, 255 unreachable. wait: 0 deployed, 1 failed or not within the limit.
 """
 from __future__ import annotations
 
@@ -27,6 +27,8 @@ from merge_pr import STATUS_PATH
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
 ALIASES = {"verify": "pi5-verify", "start": "pi5-release"}
+ROOT = Path(__file__).resolve().parents[3]
+GATE = (sys.executable, "-m", "scripts.operation_sequences.cli", "gate", "--minutes", "8")
 # 始まっていないと分かる理由。ほかの返事(届かない、内部の失敗など)では印を残す。
 NOT_STARTED = frozenset((
     "bad_config", "busy", "checkout_failed", "checks_not_passed", "checks_unreadable", "command_not_allowed",
@@ -39,6 +41,31 @@ def sha_argument(value: str) -> str:
     if not re.fullmatch("[0-9a-f]{40}", value):
         raise argparse.ArgumentTypeError("40 hex digits required")
     return value
+
+
+def current_image(path: Path) -> str | None:
+    """The image SHA production runs now, from a status read within 5 minutes, else None."""
+    try:
+        document = json.loads(path.read_text())
+        age = (datetime.now(timezone.utc) - merge_hold.parse_time(document["readAt"])).total_seconds()
+        image = document["status"]["imageSha"]
+        return sha_argument(image) if document["ok"] is True and age < 300 else None
+    except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
+        return None
+
+
+def gate(status: Path, sha: str) -> int:
+    """0 only if sha has no failure that the running version lacks. There is no way to skip this."""
+    base = current_image(status)
+    if base is None:
+        print(f"stopped before deploying: running version unknown or stale ({status})", file=sys.stderr)
+        return 2
+    code = subprocess.run([*GATE, "--ref", sha, "--base", base], cwd=ROOT).returncode
+    if code == 0:
+        return 0
+    reason = "new failures" if code == 1 else "could not run"
+    print(f"stopped before deploying: operation gate {reason} (exit {code})", file=sys.stderr)
+    return 1 if code == 1 else 2
 
 
 def finished(path: Path, run_id: str) -> tuple[str, object] | None:
@@ -91,6 +118,9 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         merge_hold.write(own, True, datetime.now(timezone.utc))
     keep = False
     try:
+        code = gate(status, sha)
+        if code != 0:
+            return code
         code = ask(ssh, "verify", sha).returncode
         if code != 0:
             return code
@@ -118,9 +148,9 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
 def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS_PATH, interval: float = 30,
          hold: Path | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("action", choices=("run", "verify", "start", "wait"))
+    parser.add_argument("action", choices=("run", "verify", "wait"))
     parser.add_argument("sha", type=sha_argument)
-    parser.add_argument("--run-id", help="wait only: the runId that start returned")
+    parser.add_argument("--run-id", help="wait only: the runId that run printed")
     parser.add_argument("--timeout", type=float, default=3600, help="run and wait, seconds")
     args = parser.parse_args(argv)
     if args.action == "run":
