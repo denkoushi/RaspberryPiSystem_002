@@ -76,6 +76,12 @@ function notFoundAs(message: string) {
   };
 }
 
+function assertNoActiveLoans(active: number): void {
+  if (active > 0) {
+    throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+  }
+}
+
 export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<void> {
   const pin = createKioskSettingsPinGuard({
     deniedMessage: 'タグ管理の操作パスワードが違います',
@@ -148,8 +154,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/employees/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
-    const active = await loans.countActiveLoansForEmployee(id);
-    if (active > 0) throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+    assertNoActiveLoans(await loans.countActiveLoansForEmployee(id));
     return { employee: await employees.delete(id).catch(notFoundAs('社員が見つかりません')) };
   });
 
@@ -164,8 +169,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/items/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
-    const active = await loans.countActiveLoansForItem(id);
-    if (active > 0) throw new ApiError(400, `未返却の持出が${active}件あるため削除できません。先に返却してください`, undefined, 'ACTIVE_LOANS');
+    assertNoActiveLoans(await loans.countActiveLoansForItem(id));
     return { item: await items.delete(id).catch(notFoundAs('工具が見つかりません')) };
   });
 
@@ -180,6 +184,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/measuring-instruments/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
+    assertNoActiveLoans(await loans.countActiveLoansForMeasuringInstrument(id));
     return { instrument: await instruments.delete(id).catch(notFoundAs('計測機器が見つかりません')) };
   });
 
@@ -194,6 +199,7 @@ export async function registerKioskTagDeskRoutes(app: FastifyInstance): Promise<
   });
   app.delete('/kiosk/tag-desk/rigging-gears/:id', withPin, async (request) => {
     const { id } = idParams.parse(request.params);
+    assertNoActiveLoans(await loans.countActiveLoansForRiggingGear(id));
     return { riggingGear: await rigging.delete(id).catch(notFoundAs('吊具が見つかりません')) };
   });
 }

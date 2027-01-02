@@ -49,6 +49,8 @@ beforeAll(async () => {
 afterEach(async () => {
   await prisma.dueManagementOutcomeEvent.deleteMany({ where: { csvDashboardRowId: { in: rowIds } } });
   await prisma.productionScheduleOrderAssignment.deleteMany({ where: { csvDashboardRowId: { in: rowIds } } });
+  await prisma.productionScheduleProgress.deleteMany({ where: { csvDashboardRowId: { in: rowIds } } });
+  await prisma.productionScheduleExternalCompletion.deleteMany({ where: { csvDashboardRowId: { in: rowIds } } });
   await prisma.csvDashboardRow.deleteMany({ where: { id: { in: rowIds } } });
   rowIds = [];
 });
@@ -138,5 +140,22 @@ describe('atomic auto rank with PostgreSQL', () => {
     const actual = await saved();
     expect(actual).toEqual(winner.map(({ rowId, orderNumber }) => ({ csvDashboardRowId: rowId, orderNumber, location: locationKey })));
     expect(new Set(actual.map(row => row.orderNumber)).size).toBe(actual.length);
+  });
+
+  it('rejects assigning a rank to a completed row and leaves slots unassigned', async () => {
+    const assignments = await rows(2);
+    await prisma.productionScheduleProgress.create({
+      data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: assignments[0]!.rowId, isCompleted: true }
+    });
+    await prisma.productionScheduleExternalCompletion.create({
+      data: { csvDashboardId: PRODUCTION_SCHEDULE_DASHBOARD_ID, csvDashboardRowId: assignments[1]!.rowId, isExternallyCompleted: true }
+    });
+
+    await expect(upsertProductionScheduleOrder({ ...assignments[0]!, locationKey, resourceCd }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    await expect(upsertProductionScheduleOrder({ ...assignments[1]!, locationKey, resourceCd }))
+      .rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    await expect(batch(assignments)).rejects.toMatchObject({ statusCode: 409, code: 'COMPLETED_ITEM' });
+    expect(await saved()).toEqual([]);
   });
 });

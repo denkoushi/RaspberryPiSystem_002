@@ -101,7 +101,7 @@ export class KioskDocumentProcessingService {
           confidenceProcessName: labels.confidence.processName ?? null,
           confidenceResourceCd: labels.confidence.resourceCd ?? null,
           confidenceDocumentNumber: labels.confidence.documentNumber ?? null,
-          documentCategory: labels.candidates.documentCategory ?? null,
+          documentCategory: previous?.documentCategory || labels.candidates.documentCategory || null,
           candidateDocumentNumber: labels.candidates.documentNumber ?? null,
           summaryCandidate1: summaryCandidate1 ?? null,
           summaryCandidate2: summaryCandidate2 ?? null,
