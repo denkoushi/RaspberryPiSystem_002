@@ -1,6 +1,6 @@
-# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働・生産スケジュール・納期管理・負荷調整・進捗一覧)
+# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働・生産スケジュール・納期管理・負荷調整・進捗一覧・配膳の場所・要領書・サイネージ・ポータル/端末管理)
 
-PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票・工具の持出返却・計測機器の持出と点検記録・吊具の持出と集計・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボードと手動順番・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働・生産スケジュール・納期管理・負荷調整・進捗一覧の操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
+PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票・工具の持出返却・計測機器の持出と点検記録・吊具の持出と集計・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボードと手動順番・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働・生産スケジュール・納期管理・負荷調整・進捗一覧・配膳の場所・要領書・サイネージ/データボード・ポータル/端末管理の操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
 
 ## 何を見るか
 
@@ -29,13 +29,17 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 - 納期管理の試験は `apps/api/src/routes/__tests__/due-management-operation-sequences.integration.test.ts`。端末2台で、製番と処理別の納期、部品の処理種別と備考、優先順、選別、日次計画、全体順位と自動作成、行の処理種別を組み合わせる。自動作成は成功することと重複が無いことだけを見る。既知の不具合(保存した部品の優先順を入れ替えて保存すると 400 になる)は数えるだけで不合格にしない。実績時間の CSV 取り込み、Mac からの対象端末の指定、拠点ごとの順位と一時上書き、順位変更理由の記録、画面の入力は見ない。
 - 負荷調整の試験は `apps/api/src/routes/__tests__/load-balancing-operation-sequences.integration.test.ts`。キオスク、代理操作の Mac、管理画面で、基準と月別の能力、分類、稼働日、移し替えの決まり、外注の保存を組み合わせる。既知の動き(管理画面の置き換え保存が同時に届くと内容が混ざるか片方が 400、古い画面の外注の保存が他の端末の保存を上書きする)は数えるだけで不合格にしない。負荷の計算結果と日別の内訳、共通設定への切り替わり、CSV 取り込み、画面の入力は見ない。
 - 進捗一覧の試験は `apps/api/src/routes/__tests__/progress-overview-operation-sequences.integration.test.ts`。一覧は読むだけなので、端末2台で検索条件、完了、製番と処理別の納期、部品と行の処理種別、資源分類を書き換え、読んだ一覧が模型と保存した値に一致することを確かめる。既知の不具合(部品の処理種別の保存の途中に処理別の納期の保存が入ると、一部の行だけに納期が付く。処理ごとの納期の保存中に処理種別が変わると、成功でも行に納期が付かない)は数えるだけで不合格にしない。機種名、資源の表示名、CSV 取り込みで行が落ちた時の表示、画面内の製番の絞り込みは見ない。
+- 配膳の場所(配膳の記録・閲覧タブレット)の試験は `apps/api/src/routes/__tests__/haizen-record-operation-sequences.integration.test.ts`。端末4台(Zero2W 2台を含む)で、目安と棚の追加・削除、メモ、写真、並べ替え、資源CDと棚の紐付け、担当棚の設定、Zero2W の読み取り、配膳の記録の「消す」、照合の記録の保存を組み合わせ、返事・DB・タブレットが読む一覧が模型と一致することを確かめる。既知の不具合(担当棚への読み取り、または担当棚の設定と、その棚の削除が同時だと、消した棚が残る。棚の削除と並べ替えや紐付けの保存が同時だと片方が 503 になる。棚の削除と同時の並べ替えが 404 で保存されない)は数えるだけで不合格にしない。外した物: 配膳スマホの分配の記録(配膳の試験で流す)、棚卸の「対象」(棚卸の試験)、開始ページ(端末内だけに保存)、伝票の写真・文字読み取り・音声・読み取り画像(カメラと DGX が要る)、棚読み取り端末の edge-scans(実機が要る)。日程の完了で記録が消える動きと研削の着荷の読み取りは見ない。
+- 要領書の試験は `apps/api/src/routes/__tests__/kiosk-document-operation-sequences.integration.test.ts`。PDF の登録(2度目、PDF でないファイルを含む)、有効の切り替え、書誌の保存、削除を組み合わせ、管理画面とキオスクの一覧、変更履歴の件数、PDF の中身、ページ数が模型と一致することを確かめる。PDF のページ画像化は偽物。外した物: OCR の再実行と夜の OCR(DGX が要る)、Gmail 取り込み(Gmail が要る)。組立で使用中の要領書の削除の拒否、ページ画像の中身、検索は見ない。
+- サイネージ・データボードの試験は `apps/api/src/routes/__tests__/signage-operation-sequences.integration.test.ts`。PDF・撮影画面・可視化・CSV ダッシュボードの作成・変更・削除、予定の追加・変更・削除、表示の切り替え、緊急表示、プレビューの指定を組み合わせる。既知の不具合(緊急表示の同時送信で有効な表示が2件残る、表示の切り替えの同時送信で片方が 500 になる、CSV ダッシュボードの画面の保存で有効の切り替えが保存されない・送っていない項目が既定値に戻る)は数えるだけで不合格にしない。外した物: 撮影(ブラウザが要る)、表示画像の描画、CSV の取り込みと Gmail。予定で使っている撮影画面の削除の拒否、期限つきの緊急表示、画像の中身は見ない。
+- ポータル・端末管理の試験は `apps/api/src/routes/__tests__/client-portal-operation-sequences.integration.test.ts`。端末の登録と2度目、設定の変更(権限なしと不正な値を含む)、拠点、受信者、タブの順、ポータルのカード、開始ページ、ネットワーク無線の追加・変更・削除、ラジオ、注意の確認を組み合わせる。既知の動き(電波の割り当ての同時送信で片方が 503 になる)は数えるだけで不合格にしない。外した物: 端末の再起動と電源(実機が要る)、サポート連絡(Slack が要る)、心拍・状態・ログの送信(端末からの報告で、画面の操作ではない)。
 - 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
 
 ## 使い方
 
-1. **長期の総点検**: `run`。timer で繰り返し、20機能の `main` を順番に流し続ける。
+1. **長期の総点検**: `run`。timer で繰り返し、28機能の `main` を順番に流し続ける。
 2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
-3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が24機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)、`measuring-instrument`(計測機器の持出・点検記録)、`rigging`(吊具の持出・集計)、`mobile-placement`(配膳)、`stocktake`(棚卸)、`item-inventory`(在庫)、`jig-placement`(パレット配置)、`pallet-tracking`(パレット追跡)、`assembly`(組立)、`manual-order`(順位ボード・手動順番)、`part-measurement`(部品測定)、`torque-wrench`(トルクレンチ)、`procedure-board`(手順づくり)、`tag-desk`(タグ管理)、`machines`(加工機・未点検加工機)、`machine-signal`(設備稼働)、`production-schedule`(生産スケジュール)、`due-management`(納期管理)、`load-balancing`(負荷調整)、`progress-overview`(進捗一覧)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/`・`measuring-instrument/`・`rigging/`・`mobile-placement/`・`stocktake/`・`item-inventory/`・`jig-placement/`・`pallet-tracking/`・`assembly/`・`manual-order/`・`part-measurement/`・`torque-wrench/`・`procedure-board/`・`tag-desk/`・`machines/`・`machine-signal/`・`production-schedule/`・`due-management/`・`load-balancing/`・`progress-overview/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が28機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)、`measuring-instrument`(計測機器の持出・点検記録)、`rigging`(吊具の持出・集計)、`mobile-placement`(配膳)、`stocktake`(棚卸)、`item-inventory`(在庫)、`jig-placement`(パレット配置)、`pallet-tracking`(パレット追跡)、`assembly`(組立)、`manual-order`(順位ボード・手動順番)、`part-measurement`(部品測定)、`torque-wrench`(トルクレンチ)、`procedure-board`(手順づくり)、`tag-desk`(タグ管理)、`machines`(加工機・未点検加工機)、`machine-signal`(設備稼働)、`production-schedule`(生産スケジュール)、`due-management`(納期管理)、`load-balancing`(負荷調整)、`progress-overview`(進捗一覧)、`haizen-record`(配膳の場所)、`kiosk-document`(要領書)、`signage`(サイネージ・データボード)、`client-portal`(ポータル・端末管理)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/`・`measuring-instrument/`・`rigging/`・`mobile-placement/`・`stocktake/`・`item-inventory/`・`jig-placement/`・`pallet-tracking/`・`assembly/`・`manual-order/`・`part-measurement/`・`torque-wrench/`・`procedure-board/`・`tag-desk/`・`machines/`・`machine-signal/`・`production-schedule/`・`due-management/`・`load-balancing/`・`progress-overview/`・`haizen-record/`・`kiosk-document/`・`signage/`・`client-portal/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
@@ -62,7 +66,7 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 - 起動1回につき、1機能を選んで `origin/main` を取り直し、次を流して終わる。
   1. その版をまだ確かめていなければ、台帳の全件(解決済みも)の手順を流し直す。
-  2. ランダムな組み合わせを1かたまり(8本、1本150秒。検査図面は検査の列のメモリの上限に掛かるので60秒)。版ごとに4,000通りまで続け、届いた後は1時間に1かたまり。
+  2. ランダムな組み合わせを1かたまり(8本、1本150秒。検査の列のメモリの上限に掛かるので、検査図面は60秒、要領書は20秒)。版ごとに4,000通りまで続け、届いた後は1時間に1かたまり。
 - `--area` の無い `run` は、記録の無い機能、次に `runs.jsonl` の最後の記録が古い機能を選ぶ。流す物が無い(版ごとの目標に届いて1時間たっていない、`main` に試験が無い)機能と、`check` などで流している機能は飛ばして次の機能へ進む。流し直しが失敗した回も記録に残るので、次の起動は別の機能になる。
 - `main` に試験がまだ無い機能は、`latest.txt` にそう書くだけ。
 
@@ -88,11 +92,11 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 手順を手で流し直す
 
-試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`、工具の持出返却は `TOOL_LOAN_SEQUENCE_`、計測機器は `MEASURING_INSTRUMENT_SEQUENCE_`、吊具は `RIGGING_SEQUENCE_`、配膳は `MOBILE_PLACEMENT_SEQUENCE_`、棚卸は `STOCKTAKE_SEQUENCE_`、在庫は `ITEM_INVENTORY_SEQUENCE_`、パレット配置は `JIG_PLACEMENT_SEQUENCE_`、パレット追跡は `PALLET_TRACKING_SEQUENCE_`、組立は `ASSEMBLY_SEQUENCE_`、順位ボードは `MANUAL_ORDER_SEQUENCE_`、部品測定は `PART_MEASUREMENT_SEQUENCE_`、トルクレンチは `TORQUE_WRENCH_SEQUENCE_`、手順づくりは `PROCEDURE_BOARD_SEQUENCE_`、タグ管理は `TAG_DESK_SEQUENCE_`、加工機は `MACHINES_SEQUENCE_`、設備稼働は `MACHINE_SIGNAL_SEQUENCE_`、生産スケジュールは `PRODUCTION_SCHEDULE_SEQUENCE_`、納期管理は `DUE_MANAGEMENT_SEQUENCE_`、負荷調整は `LOAD_BALANCING_SEQUENCE_`、進捗一覧は `PROGRESS_OVERVIEW_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
+試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`、工具の持出返却は `TOOL_LOAN_SEQUENCE_`、計測機器は `MEASURING_INSTRUMENT_SEQUENCE_`、吊具は `RIGGING_SEQUENCE_`、配膳は `MOBILE_PLACEMENT_SEQUENCE_`、棚卸は `STOCKTAKE_SEQUENCE_`、在庫は `ITEM_INVENTORY_SEQUENCE_`、パレット配置は `JIG_PLACEMENT_SEQUENCE_`、パレット追跡は `PALLET_TRACKING_SEQUENCE_`、組立は `ASSEMBLY_SEQUENCE_`、順位ボードは `MANUAL_ORDER_SEQUENCE_`、部品測定は `PART_MEASUREMENT_SEQUENCE_`、トルクレンチは `TORQUE_WRENCH_SEQUENCE_`、手順づくりは `PROCEDURE_BOARD_SEQUENCE_`、タグ管理は `TAG_DESK_SEQUENCE_`、加工機は `MACHINES_SEQUENCE_`、設備稼働は `MACHINE_SIGNAL_SEQUENCE_`、生産スケジュールは `PRODUCTION_SCHEDULE_SEQUENCE_`、納期管理は `DUE_MANAGEMENT_SEQUENCE_`、負荷調整は `LOAD_BALANCING_SEQUENCE_`、進捗一覧は `PROGRESS_OVERVIEW_SEQUENCE_`、配膳の場所は `HAIZEN_RECORD_SEQUENCE_`、要領書は `KIOSK_DOCUMENT_SEQUENCE_`、サイネージは `SIGNAGE_SEQUENCE_`、ポータル・端末管理は `CLIENT_PORTAL_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
 
 ## 動かし方・止め方
 
-- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(24機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
+- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(28機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
 - 1回だけ流す: `python3 -m scripts.operation_sequences.cli run`
 - 続けて動かす: `scripts/operation_sequences` の写しを `~/tools/operation-sequences/scripts/` に置き、`systemd/` の2つを `~/.config/systemd/user/` へ写して `systemctl --user daemon-reload` と `systemctl --user enable --now operation-sequences.timer`
 - 止める: `systemctl --user disable --now operation-sequences.timer`(流している回も止めるなら `systemctl --user stop operation-sequences.service`)
