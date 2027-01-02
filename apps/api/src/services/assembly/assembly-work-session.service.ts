@@ -24,6 +24,7 @@ import {
   runAssemblyTransaction,
   runLockedAssemblyWorkSessionTransaction
 } from './assembly-transaction.js';
+import { acceptedOkRecords } from './assembly-area-restart.policy.js';
 import { lockAssemblyWorkId } from './assembly-work-id-lock.js';
 import { lockAssemblyWorkUnits } from './assembly-work-unit-lock.repository.js';
 import {
@@ -160,18 +161,20 @@ function nextAreaFirstBolt(template: AssemblyTemplateDetailRow, currentAreaId: s
   return firstBolt ? { areaId: nextArea.id, boltId: firstBolt.id } : null;
 }
 
-function hasAcceptedOkForBolt(session: AssemblyWorkSessionDetail, boltId: string): boolean {
-  return session.torqueRecords.some((record) => record.templateBoltId === boltId && record.accepted && record.judgement === 'OK');
+function acceptedOkBoltIds(session: AssemblyWorkSessionDetail): Set<string> {
+  return new Set(acceptedOkRecords(session).map((record) => record.templateBoltId));
 }
 
 function areaIsComplete(session: AssemblyWorkSessionDetail, areaId: string): boolean {
   const area = session.template.areas.find((candidate) => candidate.id === areaId);
   if (!area) return false;
-  return sortedBoltsForArea(area).every((bolt) => hasAcceptedOkForBolt(session, bolt.id));
+  const okBoltIds = acceptedOkBoltIds(session);
+  return sortedBoltsForArea(area).every((bolt) => okBoltIds.has(bolt.id));
 }
 
 function allBoltsComplete(session: AssemblyWorkSessionDetail): boolean {
-  return flattenBolts(session.template).every(({ bolt }) => hasAcceptedOkForBolt(session, bolt.id));
+  const okBoltIds = acceptedOkBoltIds(session);
+  return flattenBolts(session.template).every(({ bolt }) => okBoltIds.has(bolt.id));
 }
 
 function nextAttempt(session: AssemblyWorkSessionDetail, boltId: string): number {
@@ -500,10 +503,8 @@ export class AssemblyWorkSessionService {
             }
           }
         },
-        torqueRecords: {
-          where: { accepted: true, judgement: 'OK' },
-          select: { templateBoltId: true }
-        },
+        torqueRecords: { where: { accepted: true, judgement: 'OK' }, select: { templateBoltId: true, accepted: true, judgement: true, createdAt: true } },
+        restartLogs: { select: { areaId: true, createdAt: true } },
         approval: true,
         workUnit: {
           select: {
@@ -518,7 +519,7 @@ export class AssemblyWorkSessionService {
 
     return sessions.map((session) => {
       const bolts = session.template.areas.flatMap((area) => area.bolts.map((bolt) => ({ area, bolt })));
-      const acceptedBoltCount = new Set(session.torqueRecords.map((record) => record.templateBoltId)).size;
+      const acceptedBoltCount = new Set(acceptedOkRecords(session).map((record) => record.templateBoltId)).size;
       const current = bolts.find(({ bolt }) => bolt.id === session.currentBoltId) ?? null;
       const currentArea = session.template.areas.find((area) => area.id === session.currentAreaId) ?? current?.area ?? null;
       return {

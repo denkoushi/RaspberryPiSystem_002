@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { ApiError } from '../../lib/errors.js';
+import { acceptedOkRecords } from './assembly-area-restart.policy.js';
 import { AssemblyTraceabilityService } from './assembly-traceability.service.js';
 import { AssemblyWorkSessionService, type AssemblyWorkSessionDetail } from './assembly-work-session.service.js';
 import { normalizeTorqueWrenchSettingVerificationMode } from '../torque-wrenches/torque-wrench-setting-mode.policy.js';
@@ -16,10 +17,8 @@ function decimalNumber(value: { toString(): string } | number | string | null | 
 
 function latestAcceptedRecordByBolt(session: AssemblyWorkSessionDetail): Map<string, AssemblyWorkSessionDetail['torqueRecords'][number]> {
   const result = new Map<string, AssemblyWorkSessionDetail['torqueRecords'][number]>();
-  for (const record of session.torqueRecords) {
-    if (record.accepted && record.judgement === 'OK') {
-      result.set(record.templateBoltId, record);
-    }
+  for (const record of acceptedOkRecords(session)) {
+    result.set(record.templateBoltId, record);
   }
   return result;
 }

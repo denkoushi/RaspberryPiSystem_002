@@ -21,10 +21,6 @@
  * - 同時に届く2つの要求、画面の描画そのもの(ボタンの出る条件は web の実装から写した)。
  *
  * 今の作りのまま合格にしている動き:
- * - 【不具合の疑い】「エリアやり直し」は画面で「このエリアの記録を消去し、最初からやり直します」と出るが、
- *   前の OK の記録が残り、締め直さずに作業完了できる。この形だけ known に数えて不合格にしない
- *   (assembly-work-session.service.ts の hasAcceptedOkForBolt / restartArea、web の latestStatusByBolt)。
- *   本体を直す時は、この試験の模型の「断る理由」と、決まった手順の期待値も一緒に直す。
  * - 現物確認の方式の締付IDは、画面が前の版の値を送っても改版のたびに振り直される。
  * - チェックの確認日時は、印を外した時も書き換わる(本体は外す時は変えないつもりの書き方だが、列の自動更新で上書きされる。
  *   画面への返事は未チェックなら日時なし)。
@@ -142,9 +138,13 @@ class World {
 
 const pick = <T>(list: T[], n: number): T | undefined => (list.length ? list[n % list.length] : undefined);
 const bolts = (t: Template) => t.areas.flatMap((a) => a.bolts);
-const okBolts = (s: Session) => new Set(s.records.filter((r) => r.judgement === 'OK').map((r) => r.boltId));
+/** 進行中の作業では、エリアやり直しより前の記録は締付済みに数えない。 */
+const superseded = (s: Session, r: TorqueRow) => s.status !== 'COMPLETED'
+  && s.restarts.some((x) => x.seq > r.seq && s.unit.lot.template.areas[x.area]!.bolts.some((b) => b.id === r.boltId));
+const counted = (s: Session) => s.records.filter((r) => !superseded(s, r));
+const okBolts = (s: Session) => new Set(counted(s).filter((r) => r.judgement === 'OK').map((r) => r.boltId));
 const latestStatus = (s: Session) =>
-  new Map(s.records.filter((r) => r.judgement !== 'IGNORED').map((r) => [r.boltId, r.judgement === 'OK' ? 'ok' : 'ng']));
+  new Map(counted(s).filter((r) => r.judgement !== 'IGNORED').map((r) => [r.boltId, r.judgement === 'OK' ? 'ok' : 'ng']));
 const checksDone = (s: Session) => {
   const item = s.unit.lot.template.check;
   return computeAssemblyCheckSummary(
@@ -209,13 +209,15 @@ const workScreen = (s: Session, authorized: boolean, previous: WorkScreen | null
 function expectSessionShape(dto: any, s: Session) {
   expect({
     status: dto.status, area: dto.currentAreaId, bolt: dto.currentBoltId, operator: dto.operatorNameSnapshot,
-    records: dto.torqueRecords.map((r: any) => [r.templateBoltId, r.judgement, r.accepted, r.value === null ? null : Number(r.value), r.requiresAreaRestart]),
+    records: dto.torqueRecords.map((r: any) => [r.templateBoltId, r.judgement, r.accepted, r.value === null ? null : Number(r.value), r.requiresAreaRestart, r.supersededByAreaRestart]),
+    areaOk: dto.areaTorqueSummaries.map((a: any) => a.acceptedOkCount),
     restarts: dto.restartLogs.length, approved: dto.approval !== null,
     checks: dto.checkItems.map((c: any) => Boolean(c.record?.checked))
   }, '決まりV[返る作業内容は受け付けた通り]').toEqual({
     status: s.status.toLowerCase(),
     area: s.area < 0 ? null : s.unit.lot.template.areas[s.area]!.id, bolt: s.bolt, operator: s.person.name,
-    records: s.records.map((r, i) => [r.boltId, r.judgement.toLowerCase(), r.judgement === 'OK', r.value, needsAreaRestart(s, i)]),
+    records: s.records.map((r, i) => [r.boltId, r.judgement.toLowerCase(), r.judgement === 'OK', r.value, needsAreaRestart(s, i), superseded(s, r)]),
+    areaOk: s.unit.lot.template.areas.map((a) => a.bolts.filter((b) => okBolts(s).has(b.id)).length),
     restarts: s.restarts.length, approved: s.approval !== null,
     checks: s.unit.lot.template.check ? [Boolean(s.check?.checked)] : []
   });
@@ -708,12 +710,6 @@ const OPERATIONS: Record<string, (world: World, v: number[]) => Promise<string>>
     const result = await send(world, {
       method: 'POST', url: `/assembly/work-sessions/${s.id}/complete`, device, loss: v[3]!, refusal,
       apply: (json) => {
-        // 既知の不具合の疑い: やり直したエリアを締め直していないのに完了できる。
-        const notRetightened = template.areas.some((area, index) => {
-          const restarted = Math.max(0, ...s.restarts.filter((r) => r.area === index).map((r) => r.seq));
-          return restarted > 0 && area.bolts.some((b) => !s.records.some((r) => r.boltId === b.id && r.judgement === 'OK' && r.seq > restarted));
-        });
-        if (notRetightened) count(stats.known, 'やり直し後に締め直さず完了');
         s.status = 'COMPLETED';
         s.area = -1;
         s.bolt = null;
@@ -974,9 +970,10 @@ const FIXED: [string, Step[], string][] = [
   ['従来方式を開始から承認まで。同じ人は承認できない', [
     ...legacyCompleted, step('approvalOpen'), step('approve', 0, 1), step('approve')
   ], 'oooooooooo-o'],
-  ['エリアやり直しの後、締め直さず完了できてしまう(既知の不具合の疑い)', [
-    ...legacyStarted, step('torque'), step('torque'), step('check'), step('restart'), step('complete')
-  ], 'oooooooooo'],
+  ['エリアやり直しの後は、締め直すまで完了できない(返事が届かず古いままの画面から押しても断る)', [
+    ...legacyStarted, step('torque'), step('torque'), step('check'), step('restart', 0, 0, 0, 1), step('complete'),
+    step('home'), step('open'), step('scan'), step('torque'), step('complete'), step('torque'), step('complete')
+  ], 'ooooooooo-oooo.oo'],
   ['上限超え3回の後に下限未満、1秒以内の連打', [
     ...legacyStarted, step('torque', 4), step('torque', 4), step('torque', 4), step('torque', 3), step('torque'), step('torque', 0, 2)
   ], 'ooooooooooo'],

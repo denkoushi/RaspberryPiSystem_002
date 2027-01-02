@@ -20,6 +20,18 @@ describe('assembly work UI semantics', () => {
     expect(status.get('bolt-2')).toBe('ng');
   });
 
+  it('drops marks recorded before an area restart', () => {
+    const status = latestStatusByBolt({
+      torqueRecords: [
+        { templateBoltId: 'bolt-1', judgement: 'ok', accepted: true, supersededByAreaRestart: true },
+        { templateBoltId: 'bolt-2', judgement: 'ng', accepted: false, supersededByAreaRestart: true },
+        { templateBoltId: 'bolt-2', judgement: 'ok', accepted: true, supersededByAreaRestart: false }
+      ]
+    } as AssemblyWorkSessionDto);
+
+    expect([...status]).toEqual([['bolt-2', 'ok']]);
+  });
+
   it('highlights only the immediate enabled action and leaves redo neutral', () => {
     const base = {
       sessionActive: true,

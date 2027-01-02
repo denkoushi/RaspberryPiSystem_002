@@ -1,4 +1,5 @@
 import { serializeProcedureDocument } from './procedure-documents.js';
+import { acceptedOkRecords, isSupersededByAreaRestart } from '../../services/assembly/assembly-area-restart.policy.js';
 import { normalizeTorqueWrenchSettingVerificationMode } from '../../services/torque-wrenches/index.js';
 import { recordRequiresAreaRestart } from '../../services/torque-wrenches/torque-upper-limit-ng.policy.js';
 import {
@@ -303,12 +304,14 @@ export function serializeSessionSummary(session: AssemblyWorkSessionSummary) {
 }
 
 function buildAreaTorqueSummaries(session: AssemblyWorkSessionDetail) {
+  const okRecords = acceptedOkRecords(session);
   return [...session.template.areas]
     .sort((a, b) => a.sortOrder - b.sortOrder)
     .map((area) => {
       const boltIds = new Set(area.bolts.map((bolt) => bolt.id));
       const records = session.torqueRecords.filter((record) => boltIds.has(record.templateBoltId));
-      const acceptedOkCount = records.filter((record) => record.accepted && record.judgement === 'OK').length;
+      // 締め直した箇所は記録が2件になる(完了後はやり直し前の分も読む)ので、箇所で数える。
+      const acceptedOkCount = new Set(okRecords.map((record) => record.templateBoltId).filter((id) => boltIds.has(id))).size;
       const ngCount = records.filter((record) => record.judgement === 'NG').length;
       const ignoredCount = records.filter((record) => record.judgement === 'IGNORED').length;
       return {
@@ -392,7 +395,8 @@ export function serializeSession(session: AssemblyWorkSessionDetail, sessionServ
       markerNo: record.templateBolt.markerNo,
       areaId: record.templateBolt.areaId,
       areaName: record.templateBolt.area.areaName,
-      requiresAreaRestart: recordRequiresAreaRestart(session.torqueRecords, record, record.templateBolt)
+      requiresAreaRestart: recordRequiresAreaRestart(session.torqueRecords, record, record.templateBolt),
+      supersededByAreaRestart: isSupersededByAreaRestart(session, record)
     })),
     restartLogs: session.restartLogs.map((log) => ({
       id: log.id,
