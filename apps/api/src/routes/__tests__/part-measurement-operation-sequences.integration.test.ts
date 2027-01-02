@@ -950,7 +950,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         quantity: r.quantity,
         employee: r.employeeId !== null,
         lock: r.status === 'DRAFT' && r.editLockClientDeviceId ? this.terminals.findIndex((x) => x.deviceId === r.editLockClientDeviceId) : null,
-        results: r.results.map((x) => `${web.resultKey(x.pieceIndex, x.templateItemId)}=${x.value === null ? '' : String(x.value)}`).sort()
+        results: r.results.filter((x) => x.value !== null).map((x) => `${web.resultKey(x.pieceIndex, x.templateItemId)}=${String(x.value)}`).sort()
       }]));
       const expected = Object.fromEntries([...this.sheets].map(([id, m]) => [id, {
         status: m.status,

@@ -93,7 +93,7 @@ describe('古い画面の保存は別の端末の値を消さない', () => {
     return {
       quantity: sheet.quantity,
       lock: sheet.editLockClientDeviceId,
-      values: Object.fromEntries(sheet.results.map((r) => [`${r.pieceIndex}:${itemIds.indexOf(r.templateItemId)}`, Number(r.value)]))
+      values: Object.fromEntries(sheet.results.filter((r) => r.value !== null).map((r) => [`${r.pieceIndex}:${itemIds.indexOf(r.templateItemId)}`, Number(r.value)]))
     };
   }
 
@@ -188,6 +188,38 @@ describe('古い画面の保存は別の端末の値を消さない', () => {
     await expectConflict(id, a, {
       results, base: { results: base!.results.map((r) => ({ ...r, savedAt: row.updatedAt.toISOString() })) }
     }, { cells: [cell(0, '1')] });
+  });
+
+  it.each([
+    ['欄を消した', null],
+    ['個数を減らして戻した', 1]
+  ])('空の欄への保存の応答を失った後に、別の端末が空へ戻していれば断る(%s)', async (_name, reduced) => {
+    const id = await newSheet(2);
+    await service.patch(id, write(0, '2', [null], 1), a);
+    await expire(id);
+    if (reduced === null) await service.patch(id, write(0, null, ['2'], 1), b);
+    else {
+      await service.patch(id, { quantity: reduced, base: { quantities: [2], results: [known(0, ['2'], 1)] } }, b);
+      await service.patch(id, { quantity: 2, base: { quantities: [reduced], results: [] } }, b);
+    }
+    await expire(id);
+    await expectConflict(id, a, write(0, '3', [null, '2'], 1), { cells: [cell(0, null, 1)] });
+  });
+
+  it('空に戻した欄の行は、CSV に出さず、確定すると残らない', async () => {
+    const id = await newSheet(2);
+    const employee = await prisma.employee.create({ data: { employeeCode: PREFIX, displayName: '検査者' } });
+    try {
+      await service.patch(id, { results: [0, 1].flatMap((i) => [cell(i, '1'), cell(i, '1', 1)]), base: { results: [] } }, a);
+      await service.patch(id, { quantity: 1, base: { quantities: [2], results: [known(0, ['1'], 1), known(1, ['1'], 1)] } }, a);
+      expect(service.buildSheetCsv(await service.getById(id)).split('\n').filter((line) => line.startsWith('D,'))).toHaveLength(2);
+      await prisma.partMeasurementSheet.update({ where: { id }, data: { employeeId: employee.id } });
+      await service.finalize(id, a);
+      expect(await prisma.partMeasurementResult.count({ where: { sheetId: id } })).toBe(2);
+    } finally {
+      await prisma.partMeasurementSheet.updateMany({ where: { id }, data: { employeeId: null, createdByEmployeeId: null, finalizedByEmployeeId: null } });
+      await prisma.employee.delete({ where: { id: employee.id } });
+    }
   });
 
   it('10.0 と 10 は同じ値として扱う', async () => {

@@ -77,6 +77,14 @@ describe('MeasurementSheetDraft', () => {
     expect(savedAt()).toBe('t5');
   });
 
+  it('sends the time a cell was emptied', () => {
+    const dto = { quantity: 1, results: [{ ...cell(0, null), id: 'result-0', updatedAt: 't1' }] } as unknown as PartMeasurementSheetDto;
+    const draft = draftOf(dto);
+    expect(draft.hasUnsaved(items)).toBe(false);
+    type(draft, 0, '11');
+    expect(draft.buildPatch(items).base.results).toEqual([{ ...known(0, null), savedAt: 't1' }]);
+  });
+
   it('keeps a row typed while waiting when another terminal reduced the quantity', () => {
     const draft = draftOf(sheet(2));
     type(draft, 0, '11');

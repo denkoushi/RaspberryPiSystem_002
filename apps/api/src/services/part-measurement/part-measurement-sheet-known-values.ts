@@ -35,8 +35,7 @@ export function assertKnownValues(
   const knownCells = new Map(base.results.map((r) => [key(r), r]));
   const isKnown = (k: string) => {
     const [saved = null, ...sent] = knownCells.get(k)?.values ?? [];
-    const now = currentCells.get(k);
-    const untouched = sent.length === 0 || !now || now.updatedAt.toISOString() === knownCells.get(k)?.savedAt;
+    const untouched = sent.length === 0 || currentCells.get(k)?.updatedAt.toISOString() === knownCells.get(k)?.savedAt;
     return (untouched && same(currentValue(k), saved)) || trusted(sent).some((v) => same(currentValue(k), v));
   };
 
@@ -47,7 +46,7 @@ export function assertKnownValues(
   const cells = (input.results ?? []).filter((r) => !same(currentValue(key(r)), r.value) && !isKnown(key(r)));
   const removed = typeof nextQuantity !== 'number'
     ? []
-    : current.results.filter((r) => r.pieceIndex >= nextQuantity && !isKnown(key(r)));
+    : current.results.filter((r) => r.value !== null && r.pieceIndex >= nextQuantity && !isKnown(key(r)));
   if (!quantityConflict && cells.length === 0 && removed.length === 0) return;
 
   throw new ApiError(

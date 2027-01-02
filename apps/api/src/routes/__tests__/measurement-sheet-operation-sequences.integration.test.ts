@@ -74,7 +74,7 @@ async function snapshot(productNo: string) {
         const row = s.results.find((r) => r.pieceIndex === 0 && r.templateItemId === id);
         return [id, row?.value == null ? null : Number(row.value)];
       })) as Record<string, number | null>,
-      rows: s.results.length
+      rows: s.results.filter((r) => r.value !== null).length
     }))
   };
 }

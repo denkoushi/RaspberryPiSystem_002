@@ -592,8 +592,10 @@ export class PartMeasurementSheetService {
       const updated = await tx.partMeasurementSheet.findUnique({ where: { id } });
       const q = updated?.quantity;
       if (typeof q === 'number' && q >= 0) {
-        await tx.partMeasurementResult.deleteMany({
-          where: { sheetId: id, pieceIndex: { gte: q } }
+        // 空にした時刻を updatedAt に残すため、行は消さない(assertKnownValues が見る)。確定するときに消す。
+        await tx.partMeasurementResult.updateMany({
+          where: { sheetId: id, pieceIndex: { gte: q }, NOT: { value: null } },
+          data: { value: null }
         });
       }
 
@@ -631,12 +633,14 @@ export class PartMeasurementSheetService {
             throw new ApiError(400, `小数桁数は最大${item.decimalPlaces}桁です`);
           }
           if (isBlankValue(r.value)) {
-            await tx.partMeasurementResult.deleteMany({
+            await tx.partMeasurementResult.updateMany({
               where: {
                 sheetId: id,
                 pieceIndex: r.pieceIndex,
-                templateItemId: r.templateItemId
-              }
+                templateItemId: r.templateItemId,
+                NOT: { value: null }
+              },
+              data: { value: null }
             });
             continue;
           }
@@ -704,6 +708,7 @@ export class PartMeasurementSheetService {
       if (actualCount < expectedCount) {
         throw new ApiError(400, '未入力の測定値があります');
       }
+      await tx.partMeasurementResult.deleteMany({ where: { sheetId: id, value: null } });
       await tx.partMeasurementSheet.update({
         where: { id },
         data: {
@@ -805,7 +810,7 @@ export class PartMeasurementSheetService {
 
     const items = sheet.template?.items ?? [];
     const itemById = new Map(items.map((it) => [it.id, it]));
-    const sortedResults = [...sheet.results].sort((a, b) => {
+    const sortedResults = sheet.results.filter((r) => r.value !== null).sort((a, b) => {
       if (a.pieceIndex !== b.pieceIndex) return a.pieceIndex - b.pieceIndex;
       const oa = itemById.get(a.templateItemId)?.sortOrder ?? 0;
       const ob = itemById.get(b.templateItemId)?.sortOrder ?? 0;
