@@ -22,3 +22,5 @@ VerifyGateTest = load('test_release_pc').VerifyGateTest
 ReleaseCallTest = load('test_release_pc').ReleaseCallTest
 ReleaseClientTest = load('test_release_pc').ReleaseClientTest
 StartReleaseTest = load('test_start_release').StartReleaseTest
+AskDeepseekEntryTest = load('test_ask_deepseek').AskDeepseekEntryTest
+AskDeepseekClientTest = load('test_ask_deepseek').AskDeepseekClientTest
