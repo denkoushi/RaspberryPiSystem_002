@@ -3,7 +3,7 @@
 // 画面ごとの「開くまでの秒」と通信の回数は screens.json に残す。引数を付けると、その文字を含む道だけ開く。
 import fs from 'node:fs';
 import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
-import { compareScreens, judge, SCREENS, screenUrl } from '../all-screens.mjs';
+import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl } from '../all-screens.mjs';
 import { closeAll, closeOpen, finish, openAdmin, openDevice, OUT, sql, step } from './lib.mjs';
 
 const TIMEOUT_MS = 30_000;
@@ -50,7 +50,12 @@ async function visit(dev, url, state, movesTo) {
       if (['fetch', 'xhr'].includes(r.resourceType())) api += 1;
     },
     requestfinished: done,
-    requestfailed: (r) => { done(r); if (local(r.url())) problems.push(`通信の失敗: ${r.method()} ${short(r.url())} ${r.failure()?.errorText}`); },
+    requestfailed: (r) => {
+      // 画面が自分で取り消した分は、取り直しを待つので「返った」ことにしない
+      if (cancelledByScreen(short(r.url()), r.failure()?.errorText)) { if (pending.delete(r)) last = Date.now(); return; }
+      done(r);
+      if (local(r.url())) problems.push(`通信の失敗: ${r.method()} ${short(r.url())} ${r.failure()?.errorText}`);
+    },
     response: (r) => r.status() >= 400 && problems.push(`通信の失敗: ${r.request().method()} ${short(r.url())} → ${r.status()}`),
     pageerror: (e) => problems.push(`画面のプログラムの失敗: ${String(e).slice(0, 160)}`),
   };
@@ -64,7 +69,10 @@ async function visit(dev, url, state, movesTo) {
     if (state) {
       await p.evaluate(([next, usr]) => { history.pushState({ usr, key: 'all-screens', idx: 1 }, '', next); dispatchEvent(new PopStateEvent('popstate', { state: history.state })); }, [url, state]);
     } else await dev.goto(url);
-    const loading = () => p.getByText(LOADING).filter({ visible: true }).count().then((n) => n > 0, () => false);
+    // 見えている範囲だけを数える。スクロールするまで読み込まない写真などは、開いた時点では待たない
+    const loading = () => p.getByText(LOADING).filter({ visible: true }).evaluateAll((els) => Promise.all(els.map((e) => new Promise((resolve) => {
+      new IntersectionObserver((entries, observer) => { observer.disconnect(); resolve(entries[0].isIntersecting); }).observe(e);
+    }))).then((seen) => seen.some(Boolean))).catch(() => false);
     let timedOut;
     while (pending.size || Date.now() - last < QUIET_MS || (await loading())) {
       if (Date.now() - t0 > TIMEOUT_MS) {

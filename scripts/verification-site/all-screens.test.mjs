@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { DEFAULT_APP, readRoutes } from './coverage.mjs';
-import { compareScreens, judge, SCREENS, screenUrl } from './all-screens.mjs';
+import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl } from './all-screens.mjs';
 
 const ok = { expected: '/a', actual: '/a', text: '在庫', mainBlank: false, media: 1, alerts: [], problems: [] };
 
@@ -38,4 +38,11 @@ test('開くと別の画面へ移る画面は、移って合格', () => {
   const start = { ...ok, expected: '/s/start', movesTo: '/s/sessions/' };
   assert.deepEqual(judge({ ...start, actual: '/s/sessions/1' }), []);
   for (const actual of ['/s/start', '/login', '/s/sessions/', '/s/sessions/1/inspector']) assert.equal(judge({ ...start, actual }).length, 1, actual);
+});
+
+test('画面が自分で取り消した縮小画像だけを、失敗から外す', () => {
+  const thumb = '/api/signage/switcher/thumbnail/kiosk_progress_overview/default';
+  assert.equal(cancelledByScreen(thumb, 'net::ERR_ABORTED'), true);
+  assert.equal(cancelledByScreen(thumb, 'net::ERR_CONNECTION_REFUSED'), false);
+  assert.equal(cancelledByScreen('/api/signage/schedules', 'net::ERR_ABORTED'), false);
 });

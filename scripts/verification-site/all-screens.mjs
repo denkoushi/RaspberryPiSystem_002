@@ -100,6 +100,11 @@ export function screenUrl(path, row = {}, use) {
 const ERROR_TEXT = /.{0,30}(画面を表示できませんでした|に失敗|失敗しました|エラーが発生|取得できません|読み込めません|表示できません|通信できません|開始情報が不足|指定されていません|権限がありません).{0,30}/;
 
 /** 開いた画面の様子から、不合格の理由を並べる(空なら合格) */
+/** サイネージの縮小画像は、予定の一覧が届くと画面がカードを作り直し、古い通信を自分で取り消す。失敗に数えない */
+export function cancelledByScreen(path, errorText) {
+  return errorText === 'net::ERR_ABORTED' && path.startsWith('/api/signage/switcher/thumbnail/');
+}
+
 export function judge({ expected, movesTo, actual, text, mainBlank, media, alerts, problems, timedOut }) {
   const reasons = [...problems];
   if (timedOut) reasons.push(`開き終わらない(${timedOut})`);
