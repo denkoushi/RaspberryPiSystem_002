@@ -23,6 +23,7 @@ import {
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
+import { assertKnownValues, isBlankValue, parseDecimal } from './part-measurement-sheet-known-values.js';
 import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
 import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 import { normalizeFhincd } from './template-candidate-rules.js';
@@ -93,6 +94,11 @@ export type PatchSheetInput = {
     templateItemId: string;
     value?: string | number | null;
   }>;
+  /** 画面が知っている保存済みの値。添えてあるときだけ、今の値と照らして他の端末の値を守る。古い画面は添えない。 */
+  base?: {
+    quantities?: Array<number | null>;
+    results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null> }>;
+  };
 };
 
 export type FindOrOpenInput = {
@@ -117,27 +123,6 @@ function lockExpiryFromNow(): Date {
 function isLockValid(sheet: { editLockExpiresAt: Date | null }): boolean {
   if (!sheet.editLockExpiresAt) return false;
   return sheet.editLockExpiresAt.getTime() > Date.now();
-}
-
-function parseDecimal(value: string | number | null | undefined): Prisma.Decimal | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return new Prisma.Decimal(String(value));
-  }
-  const s = value.trim();
-  if (s.length === 0) return null;
-  try {
-    return new Prisma.Decimal(s);
-  } catch {
-    return null;
-  }
-}
-
-function isBlankValue(value: string | number | null | undefined): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === 'string') return value.trim().length === 0;
-  return false;
 }
 
 function countDecimalPlaces(value: string | number, decimal: Prisma.Decimal): number {
@@ -567,12 +552,13 @@ export class PartMeasurementSheetService {
       await lockPartMeasurementSheetRow(tx, id);
       const lockedSheet = await tx.partMeasurementSheet.findUniqueOrThrow({
         where: { id },
-        include: { template: { include: partMeasurementTemplateFullInclude } }
+        include: { template: { include: partMeasurementTemplateFullInclude }, results: true }
       });
       if (lockedSheet.status !== 'DRAFT') {
         throw new ApiError(409, '下書き以外は更新できません', undefined, 'PART_MEASUREMENT_STATE_CONFLICT');
       }
       await this.assertDraftEditLock(lockedSheet, clientDeviceId);
+      assertKnownValues(lockedSheet, input);
       await this.refreshEditLock(tx, id, clientDeviceId ?? undefined);
 
       const data: Prisma.PartMeasurementSheetUpdateInput = {};

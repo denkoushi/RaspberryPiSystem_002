@@ -1,0 +1,191 @@
+import type { PartMeasurementSheetDto } from './types';
+
+export const PART_MEASUREMENT_MAX_QUANTITY = 2000;
+
+export function parseQuantityInput(raw: string): number | null {
+  const value = Number(raw);
+  return /^\d+$/.test(raw.trim()) && value <= PART_MEASUREMENT_MAX_QUANTITY ? value : null;
+}
+
+export function resultKey(pieceIndex: number, templateItemId: string) {
+  return `${pieceIndex}:${templateItemId}`;
+}
+
+type CellRef = { pieceIndex: number; templateItemId: string };
+
+export type MeasurementSheetPatch = {
+  quantity?: number;
+  results?: Array<CellRef & { value: string | null }>;
+  base: { quantities?: Array<number | null>; results: Array<CellRef & { values: Array<string | null> }> };
+};
+
+/** 別の端末が保存した値と食い違って断られたときの、サーバーの今の値 */
+export type MeasurementSheetConflict = {
+  quantity?: number | null;
+  cells: Array<CellRef & { value: string | null }>;
+};
+
+export function readMeasurementSheetConflict(e: unknown): MeasurementSheetConflict | null {
+  const response = (e as { response?: { status?: number; data?: { errorCode?: string; details?: unknown } } } | null)?.response;
+  if (response?.status !== 409 || response.data?.errorCode !== 'PART_MEASUREMENT_VALUE_CONFLICT') return null;
+  const details = response.data.details as MeasurementSheetConflict | undefined;
+  return Array.isArray(details?.cells) ? details : null;
+}
+
+const normalize = (value: string | null | undefined) => value?.trim() || null;
+
+/** 「10.0」と「10」は同じ値として比べる。 */
+function sameValue(a: string | null, b: string | null) {
+  return a === b || (a !== null && b !== null && Number(a) === Number(b));
+}
+
+const toCellRef = (key: string): CellRef => {
+  const split = key.indexOf(':');
+  return { pieceIndex: Number(key.slice(0, split)), templateItemId: key.slice(split + 1) };
+};
+
+/**
+ * 記録表1枚の、画面の値と、画面が知っている保存済みの値。
+ * 知っている値は先頭が保存済みの値、2つ目からは送ったが届いたか分からない値。
+ * 保存の中身は、送る瞬間の画面から作る(待っている間に他の端末の値が入った欄を古い値へ戻さないため)。
+ */
+export class MeasurementSheetDraft {
+  cells: Record<string, string> = {};
+  quantityInput = '';
+  private known = new Map<string, Array<string | null>>();
+  private knownQuantities: Array<number | null> = [null];
+
+  reset(sheet: PartMeasurementSheetDto) {
+    const saved = savedValues(sheet);
+    this.cells = Object.fromEntries(saved);
+    this.known = new Map([...saved].map(([key, value]) => [key, [value]]));
+    this.quantityInput = sheet.quantity != null ? String(sheet.quantity) : '';
+    this.knownQuantities = [sheet.quantity ?? null];
+  }
+
+  buildPatch(items: { id: string }[]): MeasurementSheetPatch {
+    const screenQuantity = parseQuantityInput(this.quantityInput);
+    const patch: MeasurementSheetPatch = { base: { results: [] } };
+    if (screenQuantity !== null && this.isQuantityChanged()) {
+      patch.quantity = screenQuantity;
+      patch.base.quantities = [...this.knownQuantities];
+      for (const [key, values] of this.known) {
+        const ref = toCellRef(key);
+        if (ref.pieceIndex >= screenQuantity && values.some((v) => v !== null)) patch.base.results.push({ ...ref, values: [...values] });
+      }
+    }
+    const results: NonNullable<MeasurementSheetPatch['results']> = [];
+    const rows = screenQuantity ?? this.knownQuantities[0] ?? 0;
+    for (let pieceIndex = 0; pieceIndex < rows; pieceIndex += 1) {
+      for (const { id: templateItemId } of items) {
+        const key = resultKey(pieceIndex, templateItemId);
+        if (!this.isCellChanged(key)) continue;
+        results.push({ pieceIndex, templateItemId, value: normalize(this.cells[key]) });
+        patch.base.results.push({ pieceIndex, templateItemId, values: [...this.knownValues(key)] });
+      }
+    }
+    if (results.length > 0) patch.results = results;
+    return patch;
+  }
+
+  hasUnsaved(items: { id: string }[]) {
+    return this.isQuantityChanged() || this.buildPatch(items).results !== undefined;
+  }
+
+  /**
+   * サーバーの今の記録表を画面に合わせる。触っていない欄はサーバーの値にし、触った欄は画面に残す。
+   * sent はこの応答を返した保存。他の端末の値で画面が変わったら true。
+   */
+  merge(sheet: PartMeasurementSheetDto, sent?: MeasurementSheetPatch): boolean {
+    const saved = savedValues(sheet);
+    for (const r of sent?.results ?? []) this.known.set(resultKey(r.pieceIndex, r.templateItemId), [r.value]);
+    if (sent?.quantity !== undefined) {
+      this.knownQuantities = [sent.quantity];
+      // 自分が個数を減らして消えた行は画面に残し、個数を戻したときに送り直す。
+      for (const key of this.known.keys()) if (toCellRef(key).pieceIndex >= sent.quantity) this.known.set(key, [null]);
+    }
+    let changed = false;
+    const cells = { ...this.cells };
+    for (const key of new Set([...saved.keys(), ...this.known.keys()])) {
+      if (this.isCellChanged(key)) continue;
+      const value = saved.get(key) ?? null;
+      if (!sameValue(value, this.knownValues(key)[0])) {
+        changed = true;
+        cells[key] = value ?? '';
+      }
+      this.known.set(key, [value]);
+    }
+    this.cells = cells;
+    if (!this.isQuantityChanged()) {
+      const quantity = sheet.quantity ?? null;
+      if (quantity !== this.knownQuantities[0]) {
+        changed = true;
+        this.quantityInput = quantity === null ? '' : String(quantity);
+      }
+      this.knownQuantities = [quantity];
+    }
+    return changed;
+  }
+
+  /** 応答が無く、届いたか分からない保存の値を覚える。次の保存が自分の値を他人の値と取り違えないため。 */
+  markUnconfirmed(sent: MeasurementSheetPatch) {
+    const add = (key: string, value: string | null) => {
+      const values = this.knownValues(key);
+      if (!values.slice(1).some((v) => sameValue(v, value))) this.known.set(key, [...values, value]);
+    };
+    for (const r of sent.results ?? []) add(resultKey(r.pieceIndex, r.templateItemId), r.value);
+    if (sent.quantity === undefined) return;
+    if (!this.knownQuantities.slice(1).includes(sent.quantity)) this.knownQuantities = [...this.knownQuantities, sent.quantity];
+    for (const key of this.known.keys()) if (toCellRef(key).pieceIndex >= sent.quantity) add(key, null);
+  }
+
+  /** 食い違った欄を、保存済みの値にする(saved)か、画面の値で保存し直せるようにする(mine)。 */
+  resolveConflict(conflict: MeasurementSheetConflict, keep: 'saved' | 'mine') {
+    if (conflict.quantity !== undefined) {
+      const quantity = conflict.quantity;
+      this.knownQuantities = [quantity];
+      if (keep === 'saved') this.quantityInput = quantity === null ? '' : String(quantity);
+      else if (quantity !== null) {
+        // 相手が減らして消えた行は、画面の値で送り直す。
+        for (const key of this.known.keys()) if (toCellRef(key).pieceIndex >= quantity) this.known.set(key, [null]);
+      }
+    }
+    const cells = { ...this.cells };
+    for (const c of conflict.cells) {
+      const key = resultKey(c.pieceIndex, c.templateItemId);
+      this.known.set(key, [c.value]);
+      if (keep === 'saved') cells[key] = c.value ?? '';
+    }
+    this.cells = cells;
+  }
+
+  private knownValues(key: string) {
+    return this.known.get(key) ?? [null];
+  }
+
+  private isCellChanged(key: string) {
+    const values = this.knownValues(key);
+    return values.length > 1 || !sameValue(normalize(this.cells[key]), values[0]);
+  }
+
+  private isQuantityChanged() {
+    if (this.knownQuantities.length > 1) return true;
+    const quantity = parseQuantityInput(this.quantityInput);
+    return quantity === null && this.quantityInput.trim() !== '' ? true : quantity !== this.knownQuantities[0];
+  }
+}
+
+function savedValues(sheet: PartMeasurementSheetDto) {
+  const saved = new Map<string, string>();
+  for (const r of sheet.results) {
+    const value = normalize(r.value == null ? null : String(r.value));
+    if (value !== null) saved.set(resultKey(r.pieceIndex, r.templateItemId), value);
+  }
+  return saved;
+}
+
+/** サーバーが断ったと分かる失敗か。分からないとき(通信断・5xx など)は、保存が届いている場合がある。 */
+export function isRejectedByServer(e: unknown) {
+  const status = (e as { response?: { status?: number } } | null)?.response?.status;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}

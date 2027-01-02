@@ -1,0 +1,96 @@
+import { describe, expect, it } from 'vitest';
+
+import { MeasurementSheetDraft } from './measurementSheetDraft';
+
+import type { PartMeasurementSheetDto } from './types';
+
+const items = [{ id: 'item-1' }];
+
+function sheet(quantity: number, ...values: Array<string | null>) {
+  return {
+    quantity,
+    results: values.flatMap((value, pieceIndex) =>
+      value === null ? [] : [{ id: `result-${pieceIndex}`, pieceIndex, templateItemId: 'item-1', value }]),
+  } as unknown as PartMeasurementSheetDto;
+}
+
+function draftOf(initial: PartMeasurementSheetDto) {
+  const draft = new MeasurementSheetDraft();
+  draft.reset(initial);
+  return draft;
+}
+
+const type = (draft: MeasurementSheetDraft, pieceIndex: number, value: string) => {
+  draft.cells = { ...draft.cells, [`${pieceIndex}:item-1`]: value };
+};
+
+const cell = (pieceIndex: number, value: string | null) => ({ pieceIndex, templateItemId: 'item-1', value });
+const known = (pieceIndex: number, ...values: Array<string | null>) => ({ pieceIndex, templateItemId: 'item-1', values });
+
+describe('MeasurementSheetDraft', () => {
+  it('adds the values sent without a response to the next base', () => {
+    const draft = draftOf(sheet(1, '10'));
+    type(draft, 0, '11');
+    draft.markUnconfirmed(draft.buildPatch(items));
+    type(draft, 0, '12');
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '12')], base: { results: [known(0, '10', '11')] } });
+  });
+
+  it('treats 10.0 and 10 as the same value', () => {
+    const draft = draftOf(sheet(1, '10'));
+    type(draft, 0, '10.0');
+    expect(draft.hasUnsaved(items)).toBe(false);
+    expect(draft.merge(sheet(1, '10.00'))).toBe(false);
+  });
+
+  it('resends rows removed by a saved quantity reduction when the quantity is restored', () => {
+    const draft = draftOf(sheet(2, '10', '20'));
+    draft.quantityInput = '1';
+    const patch = draft.buildPatch(items);
+    expect(patch).toEqual({ quantity: 1, base: { quantities: [2], results: [known(1, '20')] } });
+    draft.merge(sheet(1, '10'), patch);
+    draft.quantityInput = '2';
+    expect(draft.buildPatch(items)).toEqual({ quantity: 2, results: [cell(1, '20')], base: { quantities: [1], results: [known(1, null)] } });
+  });
+
+  it('keeps a value typed again while it was being saved', () => {
+    const draft = draftOf(sheet(1, '10'));
+    type(draft, 0, '11');
+    const patch = draft.buildPatch(items);
+    type(draft, 0, '12');
+    expect(draft.merge(sheet(1, '11'), patch)).toBe(false);
+    expect(draft.cells['0:item-1']).toBe('12');
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '12')], base: { results: [known(0, '11')] } });
+  });
+
+  it('takes untouched values from another terminal and keeps touched ones when merging a takeover', () => {
+    const draft = draftOf(sheet(2, '10', '20'));
+    type(draft, 0, '11');
+    expect(draft.merge(sheet(2, '10.5', '21'))).toBe(true);
+    expect(draft.cells).toEqual({ '0:item-1': '11', '1:item-1': '21' });
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '11')], base: { results: [known(0, '10')] } });
+  });
+
+  it.each([
+    ['saved', '12', '3', {}],
+    ['mine', '11', '1', { quantity: 1, results: [cell(0, '11')] }],
+  ] as const)('resolves a cell and quantity conflict with %s', (keep, value, quantity, expected) => {
+    const draft = draftOf(sheet(2, '10', '20'));
+    type(draft, 0, '11');
+    draft.quantityInput = '1';
+    draft.resolveConflict({ quantity: 3, cells: [cell(0, '12')] }, keep);
+    expect(draft.cells['0:item-1']).toBe(value);
+    expect(draft.quantityInput).toBe(quantity);
+    expect(draft.buildPatch(items)).toMatchObject(expected);
+    expect(draft.hasUnsaved(items)).toBe(keep === 'mine');
+  });
+
+  it('restores the quantity and the row when a reduction would have removed a value from another terminal', () => {
+    const draft = draftOf(sheet(2, '10'));
+    draft.quantityInput = '1';
+    draft.resolveConflict({ quantity: 2, cells: [cell(1, '5')] }, 'saved');
+    expect(draft.quantityInput).toBe('2');
+    expect(draft.cells['1:item-1']).toBe('5');
+    expect(draft.hasUnsaved(items)).toBe(false);
+  });
+});

@@ -90,6 +90,18 @@ export const patchSheetBodySchema = z.object({
         value: z.union([z.string(), z.number(), z.null()]).optional()
       })
     )
+    .optional(),
+  base: z
+    .object({
+      quantities: z.array(z.number().int().nullable()).optional(),
+      results: z.array(
+        z.object({
+          pieceIndex: z.number().int().min(0).max(1999),
+          templateItemId: z.string().guid(),
+          values: z.array(z.string().nullable())
+        })
+      )
+    })
     .optional()
 });
 
