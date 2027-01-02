@@ -2,12 +2,12 @@ import { PrismaClientKnownRequestError } from '@prisma/client/runtime/client';
 import Fastify from 'fastify';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { ApiError } from '../../../lib/errors.js';
 import { registerErrorHandler } from '../../../plugins/error-handler.js';
 import { MeasuringInstrumentService } from '../../../services/measuring-instruments/index.js';
 import { RiggingGearService } from '../../../services/rigging/index.js';
 import { TagDeskService } from '../../../services/tag-desk/tag-desk.service.js';
 import { EmployeeService } from '../../../services/tools/employee.service.js';
-import { LoanService } from '../../../services/tools/loan.service.js';
 import { registerKioskTagDeskRoutes } from '../tag-desk.js';
 
 vi.mock('../../../lib/kiosk-settings-pin.js', () => ({
@@ -75,9 +75,10 @@ describe('tag desk error responses', () => {
     });
   });
 
-  it('rejects deleting a measuring instrument with active loans', async () => {
-    vi.spyOn(LoanService.prototype, 'countActiveLoansForMeasuringInstrument').mockResolvedValue(1);
-    const del = vi.spyOn(MeasuringInstrumentService.prototype, 'delete');
+  it('propagates 400 ACTIVE_LOANS when deleting a measuring instrument with active loans', async () => {
+    vi.spyOn(MeasuringInstrumentService.prototype, 'delete').mockRejectedValue(
+      new ApiError(400, '未返却の持出が1件あるため削除できません。先に返却してください', undefined, 'ACTIVE_LOANS')
+    );
 
     const response = await app.inject({
       method: 'DELETE', url: `/kiosk/tag-desk/measuring-instruments/${id}`
@@ -88,12 +89,12 @@ describe('tag desk error responses', () => {
       message: '未返却の持出が1件あるため削除できません。先に返却してください',
       errorCode: 'ACTIVE_LOANS'
     });
-    expect(del).not.toHaveBeenCalled();
   });
 
-  it('rejects deleting a rigging gear with active loans', async () => {
-    vi.spyOn(LoanService.prototype, 'countActiveLoansForRiggingGear').mockResolvedValue(2);
-    const del = vi.spyOn(RiggingGearService.prototype, 'delete');
+  it('propagates 400 ACTIVE_LOANS when deleting a rigging gear with active loans', async () => {
+    vi.spyOn(RiggingGearService.prototype, 'delete').mockRejectedValue(
+      new ApiError(400, '未返却の持出が2件あるため削除できません。先に返却してください', undefined, 'ACTIVE_LOANS')
+    );
 
     const response = await app.inject({
       method: 'DELETE', url: `/kiosk/tag-desk/rigging-gears/${id}`
@@ -104,6 +105,5 @@ describe('tag desk error responses', () => {
       message: '未返却の持出が2件あるため削除できません。先に返却してください',
       errorCode: 'ACTIVE_LOANS'
     });
-    expect(del).not.toHaveBeenCalled();
   });
 });

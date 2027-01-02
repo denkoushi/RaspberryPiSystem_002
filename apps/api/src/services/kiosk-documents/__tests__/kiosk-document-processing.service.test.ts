@@ -206,6 +206,46 @@ describe('KioskDocumentProcessingService', () => {
     const updateCall = vi.mocked(repo.update).mock.calls.find((c) => c[1].ocrStatus === 'COMPLETED');
     expect(updateCall?.[1]).toMatchObject({ documentCategory: '図面' });
   });
+
+  it('preserves documentCategory manually updated while reprocessing is in flight via updateLocked', async () => {
+    const repo = createRepoStub();
+    const latestDoc = { ...(await repo.findById('doc'))!, documentCategory: null as string | null };
+    let savedData: Record<string, unknown> | undefined;
+    repo.updateLocked = vi.fn(async (_id, buildData) => {
+      const data = buildData(latestDoc);
+      savedData = data as Record<string, unknown>;
+      return { ...latestDoc, ...data } as never;
+    });
+
+    const service = new KioskDocumentProcessingService(
+      repo,
+      {
+        extractText: vi.fn(async () => {
+          // 再処理の実行中に別リクエストで手動分類が保存された状況を再現する
+          latestDoc.documentCategory = '処理中に設定した分類';
+          return { text: '本文テキスト' };
+        }),
+      },
+      { runOcr: vi.fn(async () => ({ text: '', engine: 'NDLOCR-Lite' })) },
+      {
+        labelFromText: vi.fn(async () => ({
+          candidates: { documentCategory: '図面' },
+          confidence: {},
+          suggestedDisplayTitle: null,
+        })),
+      },
+      { refreshDocumentIndex: vi.fn(async () => {}) },
+      undefined,
+    );
+
+    await service.processDocumentById('11111111-1111-1111-1111-111111111111');
+
+    expect(repo.updateLocked).toHaveBeenCalledTimes(1);
+    expect(savedData).toMatchObject({
+      ocrStatus: 'COMPLETED',
+      documentCategory: '処理中に設定した分類',
+    });
+  });
 });
 
 describe('while the DGX is in other use', () => {
