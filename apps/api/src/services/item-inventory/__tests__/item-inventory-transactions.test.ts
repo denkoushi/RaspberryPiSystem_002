@@ -390,6 +390,18 @@ describe('bindCompartment', () => {
       action: 'REGISTER', delta: 7, beforeQuantity: 0, afterQuantity: 7, details: { binding: 'EXISTING_ITEM', itemTagUid: 'NEW' },
     }) });
   });
+
+  it('refuses a released ITEM tag with 409 when another transaction claims it concurrently', async () => {
+    const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
+    tx.inventoryItem.findUnique.mockResolvedValue({ id: 'item-1', deletedAt: null });
+    tx.inventoryDrawer.findUnique.mockResolvedValue(drawer);
+    tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(bindCompartment(db as never, { itemId: 'item-1', shelfId: 's-1', drawerId: 'd-1', itemTagUid: 'FREE', initialQuantity: 2 }))
+      .rejects.toMatchObject({ statusCode: 409, message: 'このUIDは既に使用されています' });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-new' } });
+    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
+    expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
+  });
 });
 
 describe('moveLocation', () => {

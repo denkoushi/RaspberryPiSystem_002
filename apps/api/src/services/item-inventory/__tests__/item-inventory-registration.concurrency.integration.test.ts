@@ -191,4 +191,52 @@ describeIntegration('item inventory registration concurrency and label numbers',
       await database.inventoryShelf.delete({ where: { id: shelf.id } });
     }
   });
+
+  it('prevents concurrent bindCompartment and replaceItemTag from stealing the same released tag', async () => {
+    const database = db();
+    const suffix = randomUUID();
+    const uidExisting = `inventory-bind-retag-${suffix}-existing`;
+    const uidReleased = `inventory-bind-retag-${suffix}-released`;
+    const shelf = await database.inventoryShelf.create({ data: { area: `TEST-${suffix}`, shelfNumber: 1 } });
+    const drawer = await database.inventoryDrawer.create({ data: { shelfId: shelf.id, drawerNumber: 1 } });
+    const item = await database.inventoryItem.create({ data: { itemCode: `TEST-${suffix}`, name: '区画登録とタグ交換競合テスト' } });
+    const deletedItem = await database.inventoryItem.create({ data: { itemCode: `TEST-${suffix}-del`, name: '削除品テスト2' } });
+
+    try {
+      const existing = await service().bindCompartment({ itemId: item.id, shelfId: shelf.id, drawerId: drawer.id, itemTagUid: uidExisting, initialQuantity: 3 });
+      await service().bindCompartment({ itemId: deletedItem.id, shelfId: shelf.id, drawerId: drawer.id, itemTagUid: uidReleased, initialQuantity: 1 });
+      await service().deleteItem(deletedItem.id);
+
+      const results = await Promise.allSettled([
+        service().bindCompartment({ itemId: item.id, shelfId: shelf.id, drawerId: drawer.id, itemTagUid: uidReleased, initialQuantity: 4 }),
+        service().replaceItemTag(existing.compartment.id, uidReleased, {}),
+      ]);
+
+      const fulfilled = results.filter((result) => result.status === 'fulfilled');
+      const rejected = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+      expect(rejected[0]?.reason).toMatchObject({ statusCode: 409 });
+
+      const compartments = await database.inventoryCompartment.findMany({ where: { inventoryItemId: item.id } });
+      const releasedTag = await database.inventoryNfcTag.findUniqueOrThrow({ where: { uid: uidReleased } });
+      const oldTag = await database.inventoryNfcTag.findUniqueOrThrow({ where: { uid: uidExisting } });
+      if (results[0]!.status === 'fulfilled') {
+        expect(compartments).toHaveLength(2);
+        expect(releasedTag.compartmentId).toBe(results[0]!.value.compartment.id);
+        expect(oldTag.compartmentId).toBe(existing.compartment.id);
+      } else {
+        expect(compartments).toHaveLength(1);
+        expect(releasedTag.compartmentId).toBe(existing.compartment.id);
+        expect(oldTag.compartmentId).toBeNull();
+      }
+    } finally {
+      await database.inventoryTransaction.deleteMany({ where: { inventoryItemId: { in: [item.id, deletedItem.id] } } });
+      await database.inventoryNfcTag.deleteMany({ where: { uid: { in: [uidExisting, uidReleased] } } });
+      await database.inventoryCompartment.deleteMany({ where: { inventoryItemId: { in: [item.id, deletedItem.id] } } });
+      await database.inventoryItem.deleteMany({ where: { id: { in: [item.id, deletedItem.id] } } });
+      await database.inventoryDrawer.delete({ where: { id: drawer.id } });
+      await database.inventoryShelf.delete({ where: { id: shelf.id } });
+    }
+  });
 });

@@ -106,7 +106,7 @@ type Shown = { id: string; item: number; drawer: string; stock: number; point: n
 type View = { comps: Shown[]; items: number[]; drawers: { id: string; no: number; empty: boolean }[]; tags: { id: string; kind: string }[]; history: Txn[] };
 type Terminal = {
   view: View; selected: Shown | null; restockMode: boolean; restockTagUid: string | null; last: Txn | null; queue: Req[];
-  restockKey: { comp: string; quantity: number; key: string } | null;
+  restockKeys: Map<string, { quantity: number; key: string }>;
 };
 
 class Terminals {
@@ -115,7 +115,7 @@ class Terminals {
   readonly statusLog: number[] = [];
   private readonly terminals: Terminal[] = [0, 1, 2].map(() => ({
     view: { comps: [], items: [], drawers: [], tags: [], history: [] },
-    selected: null, restockMode: false, restockTagUid: null, last: null, queue: [], restockKey: null
+    selected: null, restockMode: false, restockTagUid: null, last: null, queue: [], restockKeys: new Map()
   }));
   private scans = 0;
   private accepted = false;
@@ -550,7 +550,7 @@ class Terminals {
 
     switch (kind) {
       case '開き直す':
-        this.terminals[anyone]!.restockKey = null;
+        this.terminals[anyone]!.restockKeys.clear();
         await this.refresh(anyone);
         break;
       case '一覧へ戻る':
@@ -589,13 +589,12 @@ class Terminals {
         const comp = pick(term.view.comps, a);
         if (comp) {
           const quantity = 1 + b % 5;
-          const key = term.restockKey && term.restockKey.comp === comp.id && term.restockKey.quantity === quantity
-            ? term.restockKey.key
-            : randomUUID();
-          term.restockKey = { comp: comp.id, quantity, key };
+          const pending = term.restockKeys.get(comp.id);
+          const key = pending && pending.quantity === quantity ? pending.key : randomUUID();
+          term.restockKeys.set(comp.id, { quantity, key });
           const result = await this.send(dev, { op: 'restock', comp: comp.id, quantity, key }, delivery(c));
           if (result !== 'lost' && result.ok) {
-            term.restockKey = null;
+            term.restockKeys.delete(comp.id);
             await this.refresh(dev);
           }
         }
@@ -615,7 +614,10 @@ class Terminals {
       }
       case '数の修正': {
         const comp = pick(this.terminals[ADMIN]!.view.comps, a);
-        if (comp) await this.setup(ADMIN, { op: 'correction', comp: comp.id, desired: b % 10, expectedBefore: comp.stock }, delivery(c));
+        if (comp) {
+          const result = await this.send(ADMIN, { op: 'correction', comp: comp.id, desired: b % 10, expectedBefore: comp.stock }, delivery(c));
+          if (result !== 'lost' && (result.ok || result.conflict)) await this.refresh(ADMIN);
+        }
         break;
       }
       case '履歴の取消': {
@@ -690,7 +692,7 @@ const FIXED: [name: string, steps: Step[], outcomes: string, statuses: number[]]
   ['返事を失った払い出しは、送り直しても二重にならない', [['読む', [0, 0]], ['読む', [0, 2, 4]], ['読む', [0, 3]]], '-oo', [200, 200, 200]],
   ['古い表示のまま数を押すと断り、読み直してから払い出す', [['一覧から選ぶ', [0, 0]], ['一覧から選ぶ', [1, 0]], ['数を押す', [0, 0]],
     ['数を押す', [1, 0]], ['数を押す', [1, 0]]], '--o-o', [200, 409, 200]],
-  ['管理画面の修正は、開いた後に払い出されていたら断り、開き直してから修正できる', [['読む', [0, 0]], ['読む', [0, 3]], ['数の修正', [0, 0, 5]], ['開き直す', [2]], ['数の修正', [0, 0, 5]]], '-o--o', [200, 409, 200]],
+  ['管理画面の修正は、開いた後に払い出されていたら断り、再取得後に修正できる', [['読む', [0, 0]], ['読む', [0, 3]], ['数の修正', [0, 0, 5]], ['数の修正', [0, 0, 5]]], '-o-o', [200, 409, 200]],
   ['準備の補充は、返事を失って押し直しても二重にならず、成功後は新しく補充できる', [['準備で補充', [0, 0, 0, 4]], ['準備で補充', [0, 0, 0]], ['準備で補充', [0, 0, 0]]], 'ooo', [200, 200, 200]],
   ['未送信のまま品物を削除し、後で送る', [['読む', [0, 0]], ['読む', [0, 2, 3]], ['品物の削除', [1, 0]], ['未送信を送る', [0]]], '-oo-', [200, 400]],
   ['タグを付け替えた後、古い一覧の区画に補充タグと数量タグ', [['開き直す', [0]], ['タグ交換', [1, 0, 5]], ['読む', [0, 4]],

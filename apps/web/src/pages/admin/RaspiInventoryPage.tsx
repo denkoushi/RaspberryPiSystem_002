@@ -312,7 +312,14 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
     if (!isNonNegativeInteger(raw)) { setActionError('在庫数は0以上の整数で入力してください'); return; }
     if (!window.confirm('この区画の在庫数を修正しますか？')) return;
     setActionError(null);
-    try { await mutations.correction.mutateAsync({ compartmentId, desiredQuantity: desired, expectedBeforeQuantity }); } catch (error) { setActionError(errorText(error)); }
+    try {
+      await mutations.correction.mutateAsync({ compartmentId, desiredQuantity: desired, expectedBeforeQuantity });
+    } catch (error) {
+      setActionError(errorText(error));
+      if ((error as { response?: { status?: number } } | null)?.response?.status === 409) {
+        void itemsQuery.refetch?.();
+      }
+    }
   };
 
   const submitMove = async (compartmentId: string) => {

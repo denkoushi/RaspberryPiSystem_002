@@ -137,9 +137,9 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
   scanModeRef.current = scanMode;
   // Bumped on every open; a tag lookup that started before a manual pick must not replace it.
   const openCountRef = useRef(0);
-  const restockKeyRef = useRef<{ compartmentId: string; quantity: number; key: string } | null>(null);
+  const restockKeysRef = useRef<Map<string, { quantity: number; key: string }>>(new Map());
   const clearRestockKey = (compartmentId: string) => {
-    if (restockKeyRef.current?.compartmentId === compartmentId) restockKeyRef.current = null;
+    restockKeysRef.current.delete(compartmentId);
   };
   const read = useArmedNfcRead(scanMode !== null && !scanPending);
   const handledRef = useRef<NfcEvent | null>(null);
@@ -213,7 +213,7 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
 
   const open = (id: string | null) => {
     openCountRef.current += 1;
-    restockKeyRef.current = null;
+    if (id !== itemId) restockKeysRef.current.clear();
     setItemId(id);
     setPhotoIndex(0);
     setSwapped(null);
@@ -494,14 +494,14 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
                       const form = event.currentTarget;
                       const input = form.elements.namedItem('quantity') as HTMLInputElement;
                       const quantity = Number(input.value);
-                      const pendingKey = restockKeyRef.current;
-                      const idempotencyKey = pendingKey && pendingKey.compartmentId === compartment.id && pendingKey.quantity === quantity
+                      const pendingKey = restockKeysRef.current.get(compartment.id);
+                      const idempotencyKey = pendingKey && pendingKey.quantity === quantity
                         ? pendingKey.key
                         : crypto.randomUUID();
-                      restockKeyRef.current = { compartmentId: compartment.id, quantity, key: idempotencyKey };
+                      restockKeysRef.current.set(compartment.id, { quantity, key: idempotencyKey });
                       void run(async () => {
                         await mutations.restock.mutateAsync({ id: compartment.id, quantity, idempotencyKey });
-                        if (restockKeyRef.current?.key === idempotencyKey) restockKeyRef.current = null;
+                        if (restockKeysRef.current.get(compartment.id)?.key === idempotencyKey) restockKeysRef.current.delete(compartment.id);
                         form.reset();
                       }, '補充しました', { kind: 'none' }, compartment.id);
                     }}>

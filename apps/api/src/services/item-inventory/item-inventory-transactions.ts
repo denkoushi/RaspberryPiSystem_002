@@ -70,6 +70,11 @@ export async function bindCompartment(db: PrismaClient, input: {
     const compartment = await tx.inventoryCompartment.create({
       data: { drawerId: drawer.id, inventoryItemId: item.id, stockQuantity: initialQuantity },
     });
+    if (existingTag) {
+      // 解放済みタグを別端末の replaceItemTag / bindCompartment が先に確保していれば 409 でロールバックする。
+      const claimed = await tx.inventoryNfcTag.updateMany({ where: { id: existingTag.id, compartmentId: null }, data: { compartmentId: compartment.id } });
+      if (claimed.count === 0) throw new ApiError(409, 'このUIDは既に使用されています');
+    }
     const tag = existingTag
       ? await tx.inventoryNfcTag.update({ where: { id: existingTag.id }, data: { compartmentId: compartment.id } })
       : await tx.inventoryNfcTag.create({ data: { uid: cleanUid, kind: InventoryNfcTagKind.ITEM, compartmentId: compartment.id } });
