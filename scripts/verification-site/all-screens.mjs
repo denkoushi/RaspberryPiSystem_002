@@ -75,7 +75,7 @@ export const SCREENS = [
 ];
 
 // 検証場に無い物を使うので、ここでは確かめられない画面(2027-01-02 ユーザー決定)。開いて記録はするが、
-// 不合格の理由があっても合否に数えず、名前と理由を出す。検証場に用意できたら行を消す
+// 結果に関係なく合否に数えず、名前と理由を出す。検証場に用意できたら行を消す
 export const SITE_CANNOT = {
   '/admin/tools/dgx-resource': 'DGX を使う',
   '/admin/local-llm': 'DGX を使う',
@@ -87,8 +87,7 @@ export const SITE_CANNOT = {
 
 /** 結果を、不合格と「検証場では確かめられない」に分ける */
 export function splitFailures(results, cannot = SITE_CANNOT) {
-  const bad = results.filter((r) => r.reasons.length);
-  return { failed: bad.filter((r) => !cannot[r.screen]), unverifiable: bad.filter((r) => cannot[r.screen]) };
+  return { failed: results.filter((r) => r.reasons.length && !cannot[r.screen]), unverifiable: results.filter((r) => cannot[r.screen]) };
 }
 
 /** App.tsx の画面(coverage.mjs の readRoutes の結果)のうち、表に行き先が無いもの / 表にあるが画面一覧に無いもの */

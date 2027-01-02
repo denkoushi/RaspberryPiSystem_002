@@ -51,5 +51,5 @@ test('検証場で確かめられない画面は、不合格と分けて数え�
   const paths = new Set(SCREENS.map((s) => s.path));
   assert.deepEqual(Object.keys(SITE_CANNOT).filter((p) => !paths.has(p)), []);
   const results = [{ screen: '/a', reasons: ['白い画面'] }, { screen: '/b', reasons: ['白い画面'] }, { screen: '/c', reasons: [] }];
-  assert.deepEqual(splitFailures(results, { '/b': 'x', '/c': 'y' }), { failed: [results[0]], unverifiable: [results[1]] });
+  assert.deepEqual(splitFailures(results, { '/b': 'x', '/c': 'y' }), { failed: [results[0]], unverifiable: [results[1], results[2]] });
 });

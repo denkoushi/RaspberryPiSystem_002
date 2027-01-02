@@ -107,7 +107,9 @@ try {
   for (const screen of screens) {
     let url;
     let row;
-    // 行き先を決める(端末を替えて、要れば実在の ID を取る)。ここで落ちたら不合格
+    // 行き先を決める(端末を替えて、要れば実在の ID を取る)。ここで落ちたら不合格。
+    // 端末の起動とログインの失敗は、確かめられない画面でも不合格にする
+    let prepared = false;
     const ready = async () => {
       if (dev?.name !== screen.dev) {
         await closeOpen();
@@ -119,6 +121,7 @@ try {
         await openAdmin(dev, '/admin/clients', dev.page.getByRole('heading', { name: 'クライアント端末' }));
         loggedIn = true;
       }
+      prepared = true;
       row = screen.ids ? await idsFor(dev, screen.ids) : undefined;
       url = screen.ids?.use && !row ? null : screenUrl(screen.path, row, screen.ids?.use);
     };
@@ -139,7 +142,7 @@ try {
         result = await visit(dev, url, screen.ids?.use === 'state' ? row : undefined, screen.movesTo);
       } catch (e) {
         record({ opened: false, reasons: [String(e?.message ?? e).split('\n')[0]] });
-        if (SITE_CANNOT[screen.path]) return;
+        if (SITE_CANNOT[screen.path] && prepared) return;
         throw e;
       }
       record({ opened: true, ...result });
@@ -154,6 +157,6 @@ try {
 const { failed, unverifiable } = splitFailures(results);
 console.log(`開いた画面 ${results.filter((r) => r.opened).length}(表 ${SCREENS.length})、うち不合格 ${failed.length}、開けなかった(データなし) ${noData.length}、検証場では確かめられない ${unverifiable.length}`);
 for (const r of failed) console.log(`  不合格 ${r.screen}: ${r.reasons.join(' / ')}`);
-for (const r of unverifiable) console.log(`  確かめられない ${r.screen}(${SITE_CANNOT[r.screen]}): ${r.reasons.join(' / ')}`);
+for (const r of unverifiable) console.log(`  確かめられない ${r.screen}(${SITE_CANNOT[r.screen]}): ${r.reasons.join(' / ') || '理由は出ていない'}`);
 for (const s of noData) console.log(`  データなし ${s}`);
 finish('all-screens-review');
