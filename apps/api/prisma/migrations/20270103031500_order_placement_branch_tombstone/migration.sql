@@ -10,6 +10,3 @@ CREATE TABLE "OrderPlacementBranchTombstone" (
 
     CONSTRAINT "OrderPlacementBranchTombstone_pkey" PRIMARY KEY ("manufacturingOrderBarcodeRaw","branchNo")
 );
-
--- CreateIndex
-CREATE INDEX "OrderPlacementBranchTombstone_manufacturingOrderBarcodeRaw_idx" ON "OrderPlacementBranchTombstone"("manufacturingOrderBarcodeRaw");

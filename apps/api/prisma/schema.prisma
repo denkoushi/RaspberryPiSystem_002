@@ -833,7 +833,6 @@ model OrderPlacementBranchTombstone {
   updatedAt                    DateTime @updatedAt
 
   @@id([manufacturingOrderBarcodeRaw, branchNo])
-  @@index([manufacturingOrderBarcodeRaw])
 }
 
 /// 配膳スマホの棚番マスタ（`+` で登録。トップの「登録済み棚番」候補の正本）

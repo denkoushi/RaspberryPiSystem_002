@@ -3,11 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../../../lib/prisma.js';
 import { listScheduleRowsByProductNo } from '../../production-schedule/production-schedule-lookup.service.js';
 import { findPurchaseOrderLookupRows } from '../../purchase-order-lookup/purchase-order-lookup-query.service.js';
-import { registerOrderPlacement } from '../mobile-placement-order-placement.service.js';
+import { listPartShelfHistory, registerOrderPlacement } from '../mobile-placement-order-placement.service.js';
 
 vi.mock('../../../lib/prisma.js', () => ({ prisma: {
-  orderPlacementEvent: { findUnique: vi.fn(), findFirst: vi.fn() }, orderPlacementBranchState: { findUnique: vi.fn(), findFirst: vi.fn() },
-  clientDevice: { findUnique: vi.fn() }, csvDashboardRow: { findFirst: vi.fn() }, $transaction: vi.fn(),
+  orderPlacementEvent: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+  orderPlacementBranchState: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn() },
+  clientDevice: { findUnique: vi.fn() }, csvDashboardRow: { findFirst: vi.fn() }, $transaction: vi.fn(), $queryRaw: vi.fn(),
 } }));
 vi.mock('../../production-schedule/production-schedule-lookup.service.js', () => ({ listScheduleRowsByProductNo: vi.fn() }));
 
@@ -490,17 +491,98 @@ describe('order placement replay of stale records', () => {
   it('replays a tombstone-stale event as stale without resurrecting or misclassifying', async () => {
     const event = {
       id: 'stale-ev', manufacturingOrderBarcodeRaw: '100', branchNo: 0, shelfCodeRaw: 'shelf',
-      csvDashboardRowId: 'first', actionType: 'CREATE_BRANCH', isStale: true
+      csvDashboardRowId: 'first', actionType: 'CREATE_BRANCH', isStale: true, placedAt: new Date('2026-10-27T10:00:00Z')
     };
     vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(event as never);
     vi.mocked(prisma.orderPlacementBranchState.findUnique).mockResolvedValue(null);
-    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findMany).mockResolvedValue([]);
 
     const result = await registerOrderPlacement({ ...input, branchNo: 0, clientRecordId: 'offline-old' });
     expect(result).toEqual({
       event, branchState: { id: '', branchNo: 0, shelfCodeRaw: '' }, resolvedRowId: null, action: 'stale'
     });
     expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('does not return an older opposite branch shelf when rejected only by a tombstone (initial and replay)', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-27T12:00:00Z'));
+    const olderOpposite = {
+      id: 'branch-1', branchNo: 1, shelfCodeRaw: 'older shelf', lastEventId: 'ev-1',
+      csvDashboardRowId: 'row-1', updatedAt: new Date('2026-10-27T09:00:00Z')
+    };
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate]);
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'first', rowData: {} } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([olderOpposite]);
+    tx.orderPlacementEvent.findUniqueOrThrow.mockResolvedValue({ id: 'ev-1', placedAt: new Date('2026-10-27T09:00:00Z') });
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 2, deletedAt: new Date('2026-10-27T11:00:00Z') }
+    ]);
+    const createdEvent = {
+      id: 'stale-ev', manufacturingOrderBarcodeRaw: '100', branchNo: 0, shelfCodeRaw: 'shelf',
+      csvDashboardRowId: 'first', actionType: 'CREATE_BRANCH', isStale: true, placedAt: new Date('2026-10-27T10:00:00Z')
+    };
+    tx.orderPlacementEvent.create.mockResolvedValue(createdEvent);
+
+    const initial = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-10-27T10:00:00Z', clientRecordId: 'tombstone-only'
+    });
+    expect(initial).toEqual({
+      event: createdEvent, branchState: { id: '', branchNo: 0, shelfCodeRaw: '' }, resolvedRowId: null, action: 'stale'
+    });
+    expect(tx.orderPlacementBranchState.deleteMany).not.toHaveBeenCalled();
+    expect(tx.orderPlacementBranchState.create).not.toHaveBeenCalled();
+
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(createdEvent as never);
+    vi.mocked(prisma.orderPlacementBranchState.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findMany).mockResolvedValue([olderOpposite] as never);
+    vi.mocked(prisma.orderPlacementEvent.findMany).mockResolvedValue([{ id: 'ev-1', placedAt: new Date('2026-10-27T09:00:00Z') }] as never);
+    const replay = await registerOrderPlacement({ ...input, branchNo: 0, clientRecordId: 'tombstone-only' });
+    expect(replay).toEqual({
+      event: createdEvent, branchState: { id: '', branchNo: 0, shelfCodeRaw: '' }, resolvedRowId: null, action: 'stale'
+    });
+    vi.useRealTimers();
+  });
+
+  it('rejects a scan older than 7 days against a tombstone using pre-clamped input.placedAt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate]);
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'first', rowData: {} } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 0, deletedAt: new Date('2026-11-05T12:00:00Z') }
+    ]);
+    tx.orderPlacementEvent.create.mockResolvedValue({ id: 'very-old-ev', branchNo: 0, isStale: true });
+
+    const result = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-11-01T12:00:00Z', clientRecordId: 'very-old'
+    });
+    expect(result).toEqual({
+      event: { id: 'very-old-ev', branchNo: 0, isStale: true },
+      branchState: { id: '', branchNo: 0, shelfCodeRaw: '' },
+      resolvedRowId: null,
+      action: 'stale'
+    });
+    expect(tx.orderPlacementBranchState.create).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('excludes is_stale = true events in listPartShelfHistory SQL while keeping legacy NULL rows', async () => {
+    const lastPlacedAt = new Date('2026-10-27T11:00:00Z');
+    vi.mocked(prisma.$queryRaw).mockResolvedValue([{ fhincd: 'PART01', shelfCodeRaw: 'A-1', count: 2, lastPlacedAt }] as never);
+    const history = await listPartShelfHistory();
+    expect(history).toEqual({ PART01: [{ shelfCodeRaw: 'A-1', count: 2, lastPlacedAt }] });
+    const [sqlStrings] = vi.mocked(prisma.$queryRaw).mock.calls[0]!;
+    expect(Array.from(sqlStrings as TemplateStringsArray).join('')).toContain('WHERE e.is_stale IS NOT TRUE');
   });
 
   it('replays a non-stale event as created without querying older event heuristic', async () => {

@@ -51,7 +51,20 @@ describe('deleteOrderPlacementBranch', () => {
       expect(method).not.toHaveBeenCalled();
     }
   });
-  it('never moves tombstone deletedAt backward when lastEvent.placedAt or existing tombstone is newer', async () => {
+  it('uses future lastEvent.placedAt as deletedAt when no existing tombstone exists', async () => {
+    const futurePlacedAt = new Date('2099-01-01T00:00:00.000Z');
+    tx.orderPlacementBranchState.delete.mockResolvedValue({
+      id: 'branch', manufacturingOrderBarcodeRaw: '100', branchNo: 0, shelfCodeRaw: 'A', lastEventId: 'ev-1'
+    });
+    tx.orderPlacementEvent.findUnique.mockResolvedValue({ placedAt: futurePlacedAt });
+    tx.orderPlacementBranchTombstone.findUnique.mockResolvedValue(null);
+    await deleteOrderPlacementBranch('branch');
+    expect(tx.orderPlacementBranchTombstone.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({ deletedAt: futurePlacedAt }),
+      update: { deletedAt: futurePlacedAt }
+    }));
+  });
+  it('never moves tombstone deletedAt backward when existing tombstone is newer', async () => {
     const futurePlacedAt = new Date('2099-01-01T00:00:00.000Z');
     const evenNewer = new Date('2099-01-02T00:00:00.000Z');
     tx.orderPlacementBranchState.delete.mockResolvedValue({

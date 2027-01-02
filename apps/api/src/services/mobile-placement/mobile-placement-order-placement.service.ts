@@ -25,6 +25,7 @@ export async function listPartShelfHistory() {
              ROW_NUMBER() OVER registration AS seq,
              MAX(e."placedAt") OVER registration AS latest
       FROM "OrderPlacementEvent" e
+      WHERE e.is_stale IS NOT TRUE
       WINDOW registration AS (
         PARTITION BY e.slip_kind, e."manufacturingOrderBarcodeRaw", e."branchNo"
         ORDER BY e."createdAt", e."actionType" = 'MOVE_BRANCH', e.id
@@ -71,6 +72,8 @@ export type RegisterOrderPlacementInput = {
   branchNo?: number;
 };
 
+const oppositeBranchFilter = (branchNo: number) => (branchNo === 0 ? { gt: 0 } : 0);
+
 async function findReplay(clientRecordId: string, db: Prisma.TransactionClient = prisma) {
   const event = await db.orderPlacementEvent.findUnique({ where: { clientRecordId } });
   if (!event) return null;
@@ -80,12 +83,29 @@ async function findReplay(clientRecordId: string, db: Prisma.TransactionClient =
     } }
   });
   // 初回に古い記録と判定された再送は、同じく stale と今の枝を返す（初回の応答を再現する）。
-  const branchFilter = event.branchNo === 0 ? { gt: 0 } : 0;
+  const branchFilter = oppositeBranchFilter(event.branchNo);
   if (event.isStale === true) {
-    const current = state ?? await db.orderPlacementBranchState.findFirst({
-      where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: branchFilter },
-      orderBy: { updatedAt: 'desc' }
-    });
+    let current = state;
+    if (!current) {
+      const conflictStates = await db.orderPlacementBranchState.findMany({
+        where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: branchFilter }
+      });
+      if (conflictStates.length > 0) {
+        const lastEventIds = conflictStates.map((s) => s.lastEventId).filter((id): id is string => Boolean(id));
+        const lastEvents = lastEventIds.length > 0
+          ? await db.orderPlacementEvent.findMany({
+              where: { id: { in: lastEventIds } },
+              select: { id: true, placedAt: true }
+            })
+          : [];
+        const placedAtById = new Map(lastEvents.map((e) => [e.id, e.placedAt]));
+        const newerConflicts = conflictStates
+          .map((s) => ({ state: s, placedAt: (s.lastEventId && placedAtById.get(s.lastEventId)) || s.updatedAt }))
+          .filter((item) => event.placedAt < item.placedAt)
+          .sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime());
+        current = newerConflicts[0]?.state ?? null;
+      }
+    }
     if (current) {
       return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
     }
@@ -227,7 +247,12 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   const initialSnapshot = initialState ? null : await resolveSnapshot();
 
   const now = new Date();
-  const { eventAt: placedAt } = resolveLoanReadAt(input.placedAt ? new Date(input.placedAt) : undefined, now);
+  const parsedInputPlacedAt = input.placedAt ? new Date(input.placedAt) : undefined;
+  const { eventAt: placedAt } = resolveLoanReadAt(parsedInputPlacedAt, now);
+  // 7日より古い未送信が受信時刻に丸められても、削除墓標との比較では元の読み取り時刻を使う。
+  const tombstoneCompareAt = parsedInputPlacedAt && Number.isFinite(parsedInputPlacedAt.getTime()) && parsedInputPlacedAt < placedAt
+    ? parsedInputPlacedAt
+    : placedAt;
 
   const shelfStored = input.shelfCodeRaw.trim();
 
@@ -303,10 +328,10 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
       const tombstones = await tx.orderPlacementBranchTombstone.findMany({
         where: {
           manufacturingOrderBarcodeRaw: manufacturingOrderStored,
-          OR: [{ branchNo: nextBranch }, { branchNo: nextBranch === 0 ? { gt: 0 } : 0 }]
+          OR: [{ branchNo: nextBranch }, { branchNo: oppositeBranchFilter(nextBranch) }]
         }
       });
-      const staleTombstone = tombstones.some((t) => placedAt < t.deletedAt);
+      const staleTombstone = tombstones.some((t) => tombstoneCompareAt < t.deletedAt);
       const staleCreate = Boolean(staleConflict || staleTombstone);
 
       const createdEv = await tx.orderPlacementEvent.create({
@@ -327,11 +352,11 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
       });
 
       if (staleCreate) {
-        const fallbackBranch = newestConflict?.state ?? { id: '', branchNo: nextBranch, shelfCodeRaw: '' };
+        const fallbackBranch = staleConflict ? newestConflict.state : { id: '', branchNo: nextBranch, shelfCodeRaw: '' };
         return {
           event: createdEv,
           branchState: fallbackBranch,
-          resolvedRowId: newestConflict?.state.csvDashboardRowId ?? null,
+          resolvedRowId: staleConflict ? newestConflict.state.csvDashboardRowId : null,
           action: 'stale' as const
         };
       }

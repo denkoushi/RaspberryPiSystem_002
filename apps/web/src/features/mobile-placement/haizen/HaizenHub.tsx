@@ -205,7 +205,9 @@ export function HaizenHub({ mp, sheet, setSheet, shelves, branches, onNavigate, 
       else void schedule.refetch();
     }, () => {});
     void sending.then((result) => setPlaceToast(result.status === 'sent' && result.response.action === 'stale'
-      ? `${result.response.branchState.shelfCodeRaw}に新しい記録があります`
+      ? result.response.branchState.shelfCodeRaw
+        ? `${result.response.branchState.shelfCodeRaw}に新しい記録があります`
+        : '削除済みのため反映しませんでした'
       : result.status === 'sent'
       ? `${place}に 分配${result.response.branchState.branchNo === 0 ? 'なし' : result.response.branchState.branchNo}を${result.response.action === 'unchanged' ? '確認しました' : result.response.action === 'moved' || (!result.response.action && moving) ? '移しました' : '置きました'}`
       : result.status === 'pending' ? `スマホに保存しました（未送信 ${result.pendingCount}件）` : '要確認に保存しました'), () => setPlaceToast('保存できませんでした'));

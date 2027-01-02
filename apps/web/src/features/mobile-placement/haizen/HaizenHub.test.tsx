@@ -960,6 +960,19 @@ describe('Haizen hub', () => {
     for (const no of [1, 2, 3, 4, 5]) expect(screen.getByRole('button', { name: `分配${no}`, exact: true })).toBeDisabled();
   });
 
+  it.each([
+    ['A-04', 'A-04に新しい記録があります'],
+    ['', '削除済みのため反映しませんでした']
+  ])('shows the stale placement toast for shelf %j', async (shelfCodeRaw, expectedToast) => {
+    vi.mocked(registerOrderPlacement).mockResolvedValue({
+      action: 'stale', branchState: { id: shelfCodeRaw ? 'b1' : '', branchNo: 0, shelfCodeRaw }, event: { id: 'stale-ev' }
+    } as Awaited<ReturnType<typeof registerOrderPlacement>>);
+    const view = mount(); typePlaceSlip(); await chooseShelf(0);
+    fireEvent.click(screen.getByRole('button', { name: 'ここに置く' }));
+    await screen.findByText(expectedToast);
+    view.unmount();
+  });
+
   it('uses known saved branches during background refresh', () => {
     mocks.branches = [{ id: 'none', branchNo: 0, shelfCodeRaw: 'A-04' }];
     mocks.branchFetching = true;
