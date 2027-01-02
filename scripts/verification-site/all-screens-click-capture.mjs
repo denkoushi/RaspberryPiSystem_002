@@ -143,11 +143,12 @@ function escapeRegExp(str) {
 /**
  * テキスト・画面の両方で使う伏字ルール(単一の正本)。
  * 各要素は [RegExp.source, RegExp.flags, replacement]。
+ * 順序重要: Bearer/Basic は authorization: Bearer ... の値を先に伏せるため key=value より前に置く。
  */
 export const REDACTION_RULES = Object.freeze([
-  ['("(?:x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)"\\s*:\\s*)"[^"]*"', 'gi', '$1"<redacted>"'],
-  ['\\b(x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)\\s*[:=]\\s*[^\\s&;,"}\']+', 'gi', '$1=<redacted>'],
   ['\\b(Bearer|Basic)\\s+[A-Za-z0-9._~+/-]+=*', 'gi', '$1 <redacted>'],
+  ['("(?:x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)"\\s*:\\s*)"(?:\\\\.|[^"\\\\])*"', 'gi', '$1"<redacted>"'],
+  ['\\b(x-client-key|clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)\\s*[:=]\\s*[^\\s&;,"}\']+', 'gi', '$1=<redacted>'],
   ['\\bclient-key-[A-Za-z0-9_-]+\\b', 'gi', '<redacted>'],
   ['\\beyJ[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\.[A-Za-z0-9_-]{8,}\\b', 'g', '<redacted>'],
   ['\\b[A-Fa-f0-9]{32,}\\b', 'g', '<redacted>'],

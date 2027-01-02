@@ -9,6 +9,7 @@ import { BOARD, deviceOf, keyOf, openTerminal } from '../terminals.mjs';
 export const OUT = process.env.OUT_DIR ?? '/out';
 export { BOARD };
 export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
+export const LOGIN_PATH = '/login';
 const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514, aiwa: 4515, mac: 4516 };
 
 // ---- 手順の記録 ----
@@ -130,7 +131,7 @@ export async function openAdmin(dev, path, ready) {
       await dev.page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
       await dev.page.getByRole('checkbox').check(); // 「7日間…維持する」。付けないと、開き直すたびにログアウトする
       await dev.page.getByRole('button', { name: 'ログイン' }).click();
-      await until('ログイン', () => dev.page.url(), (u) => !u.includes('/login'), 30_000);
+      await until('ログイン', () => dev.page.url(), (u) => !u.includes(LOGIN_PATH), 30_000);
     } catch { throw new Error('流せず: admin でログインできない'); } // 元のエラーには入力値が出ることがあるので捨てる
     // ログインすると、元の画面へ自動で戻る
   }

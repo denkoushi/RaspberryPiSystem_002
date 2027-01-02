@@ -1,6 +1,6 @@
 // all-screens-review / all-screens-click-capture で共有するブラウザ操作ヘルパー。
 import { cancelledByScreen, DEFAULT_OPEN_TIMEOUT_MS, judge, screenUrl } from '../all-screens.mjs';
-import { closeOpen, IGNORED_CONSOLE_ERROR_RE, openAdmin, openDevice, sql } from './lib.mjs';
+import { closeOpen, IGNORED_CONSOLE_ERROR_RE, LOGIN_PATH, openAdmin, openDevice, sql } from './lib.mjs';
 
 export const DEFAULT_TIMEOUT_MS = DEFAULT_OPEN_TIMEOUT_MS;
 export const DEFAULT_QUIET_MS = 1_000;
@@ -164,7 +164,7 @@ export async function visitScreen(dev, url, state, movesTo, { timeoutMs = DEFAUL
 
 export function isLoginPage(page) {
   try {
-    return new URL(page?.url() ?? '').pathname === '/login';
+    return new URL(page?.url() ?? '').pathname === LOGIN_PATH;
   } catch {
     return false;
   }

@@ -128,45 +128,53 @@ async function discoverCandidates(page) {
 }
 
 /**
- * PNG 撮影時だけ画面上の個人名・伏字ルール該当箇所・パスワード入力欄を一時的に伏字にし、撮影直後に元へ戻す。
- * 生の秘密値(ADMIN_PASSWORD 等)はブラウザ文脈へ渡さず、共通の REDACTION_RULES と社員名一覧のみを使う。
+ * PNG 撮影時だけ画面上の個人名・伏字ルール該当箇所・入力欄を一時的に伏字にし、撮影直後に元へ戻す。
+ * - 生の秘密値(ADMIN_PASSWORD 等)はブラウザ文脈へ渡さず、共通の REDACTION_RULES と社員名一覧のみを使う。
+ * - 元の値は window へ置かず Playwright の JSHandle で保持する。
+ * - 伏字処理に失敗した場合は未伏字の画像を保存せず false を返す(fail-closed)。
  */
 async function captureRedactedScreenshot(page, filePath, { names = [] }) {
   const { nameList } = buildRedactionLists({ names });
-
-  await page.evaluate(({ nameList: nl, rules }) => {
-    const compiled = rules.map(([source, flags, replacement]) => [new RegExp(source, flags), replacement]);
-    const saved = [];
-    const maskText = (val) => {
-      let next = val;
-      for (const [regex, replacement] of compiled) {
-        next = next.replace(regex, replacement);
+  let savedHandle;
+  try {
+    savedHandle = await page.evaluateHandle(({ nameList: nl, rules }) => {
+      const compiled = rules.map(([source, flags, replacement]) => [new RegExp(source, flags), replacement]);
+      const saved = [];
+      const maskText = (val) => {
+        let next = val;
+        for (const [regex, replacement] of compiled) {
+          next = next.replace(regex, replacement);
+        }
+        for (const n of nl) {
+          if (next.includes(n)) next = next.split(n).join('<person>');
+        }
+        return next;
+      };
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const orig = node.nodeValue;
+        if (!orig || !orig.trim()) continue;
+        const masked = maskText(orig);
+        if (masked !== orig) {
+          saved.push({ type: 'text', node, orig });
+          node.nodeValue = masked;
+        }
       }
-      for (const n of nl) {
-        if (next.includes(n)) next = next.split(n).join('<person>');
+      const skipInputTypes = new Set(['checkbox', 'radio', 'button', 'submit', 'reset', 'hidden', 'file', 'range', 'color']);
+      for (const input of document.querySelectorAll('input, textarea')) {
+        if (input.tagName === 'INPUT' && skipInputTypes.has((input.type || '').toLowerCase())) continue;
+        if (!input.value) continue;
+        const masked = input.type === 'password' ? '********' : maskText(input.value);
+        if (masked !== input.value) {
+          saved.push({ type: 'value', node: input, orig: input.value });
+          input.value = masked;
+        }
       }
-      return next;
-    };
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const orig = node.nodeValue;
-      if (!orig || !orig.trim()) continue;
-      const masked = maskText(orig);
-      if (masked !== orig) {
-        saved.push({ type: 'text', node, orig });
-        node.nodeValue = masked;
-      }
-    }
-    for (const input of document.querySelectorAll('input[type="password"], input[type="text"], textarea')) {
-      if (!input.value) continue;
-      const masked = input.type === 'password' ? '********' : maskText(input.value);
-      if (masked !== input.value) {
-        saved.push({ type: 'value', node: input, orig: input.value });
-        input.value = masked;
-      }
-    }
-    window.__clickCaptureSavedDom = saved;
-  }, { nameList, rules: REDACTION_RULES }).catch(() => {});
+      return saved;
+    }, { nameList, rules: REDACTION_RULES });
+  } catch {
+    return false;
+  }
 
   let saved = false;
   try {
@@ -175,16 +183,19 @@ async function captureRedactedScreenshot(page, filePath, { names = [] }) {
   } catch {
     saved = false;
   } finally {
-    await page.evaluate(() => {
-      for (const item of window.__clickCaptureSavedDom ?? []) {
+    await page.evaluate((items) => {
+      for (const item of items ?? []) {
         if (item.type === 'text') item.node.nodeValue = item.orig;
         else if (item.type === 'value') item.node.value = item.orig;
       }
-      delete window.__clickCaptureSavedDom;
-    }).catch(() => {});
+    }, savedHandle).catch(() => {});
+    await savedHandle.dispose().catch(() => {});
   }
   return saved;
 }
+
+const hasNavigationDeviation = (reasons) =>
+  reasons.some((r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'));
 
 async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, sanitize }) {
   const page = dev.page;
@@ -243,7 +254,7 @@ async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, san
     });
 
     const currentUrl = page.url();
-    if (/^https?:/i.test(currentUrl)) {
+    if (currentUrl !== 'about:blank') {
       assertSameSafeOrigin(currentUrl, dev.terminal.origin);
     }
 
@@ -440,8 +451,7 @@ try {
       saveManifest();
 
       // 初期表示で別画面へ遷移していた場合は誤った画面を押さない
-      const deviatedInitial = openResult.reasons.some((r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'));
-      if (options.maxClicks <= 0 || deviatedInitial) return;
+      if (options.maxClicks <= 0 || hasNavigationDeviation(openResult.reasons)) return;
 
       const candidates = await discoverCandidates(dev.page);
       const targets = pickClickTargets(candidates, options.maxClicks, dev.terminal.origin);
@@ -495,10 +505,7 @@ try {
             timeoutMs: options.openTimeoutMs,
             formatPath: maskPath,
           });
-          const deviatedReopen = reopenResult.reasons.some(
-            (r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'),
-          );
-          if (deviatedReopen) {
+          if (hasNavigationDeviation(reopenResult.reasons)) {
             console.log(`     ${screen.path}: 開き直しで別画面へ遷移したため残りの押下を中断`);
             break;
           }

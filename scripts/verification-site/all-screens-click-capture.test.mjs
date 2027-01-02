@@ -93,7 +93,7 @@ test('サニタイザは秘密の値と個人名を伏字化する', () => {
     secrets: ['super-secret-pass', 'client-key-kenshoba-sendai01'],
   });
 
-  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 x-client-key: mykey123 {"password":"jsonpass","token":"jsontok"} client-key-other super-secret-pass');
+  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 authorization: Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 x-client-key: mykey123 {"password":"esc\\"jsonpass","token":"jsontok"} client-key-other super-secret-pass');
   assert.ok(REDACTION_RULES.length > 0);
   assert.ok(!secretText.includes('client-key-kenshoba-sendai01'));
   assert.ok(!secretText.includes('client-key-other'));
