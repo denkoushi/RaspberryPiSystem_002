@@ -34,9 +34,20 @@ export function readMeasurementSheetConflict(e: unknown): MeasurementSheetConfli
 
 const normalize = (value: string | null | undefined) => value?.trim() || null;
 
+/** 前後の余分な0を除いた小数。桁の多い値は Number にすると違いが消える。小数の形でなければ null。 */
+function plainDecimal(value: string) {
+  const m = /^([+-]?)(?=\.?\d)0*(\d*)(?:\.(\d*?)0*)?$/.exec(value);
+  if (!m) return null;
+  const digits = `${m[2]}.${m[3] ?? ''}`;
+  return m[1] === '-' && digits !== '.' ? `-${digits}` : digits;
+}
+
 /** 「10.0」と「10」は同じ値として比べる。 */
 function sameValue(a: string | null, b: string | null) {
-  return a === b || (a !== null && b !== null && Number(a) === Number(b));
+  if (a === b) return true;
+  if (a === null || b === null) return false;
+  const [x, y] = [plainDecimal(a), plainDecimal(b)];
+  return x !== null && y !== null ? x === y : Number(a) === Number(b);
 }
 
 const toCellRef = (key: string): CellRef => {

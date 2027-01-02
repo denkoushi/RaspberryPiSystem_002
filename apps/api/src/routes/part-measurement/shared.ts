@@ -78,6 +78,8 @@ export const findOrOpenSheetBodySchema = z.object({
   scannedBarcodeRaw: z.string().max(500).optional().nullable()
 });
 
+const sheetPieceIndexSchema = z.number().int().min(0).max(1999);
+
 export const patchSheetBodySchema = z.object({
   quantity: z.number().int().min(0).max(2000).optional().nullable(),
   employeeTagUid: z.string().min(1).max(200).optional().nullable(),
@@ -85,7 +87,7 @@ export const patchSheetBodySchema = z.object({
   results: z
     .array(
       z.object({
-        pieceIndex: z.number().int().min(0).max(1999),
+        pieceIndex: sheetPieceIndexSchema,
         templateItemId: z.string().guid(),
         value: z.union([z.string(), z.number(), z.null()]).optional()
       })
@@ -96,7 +98,7 @@ export const patchSheetBodySchema = z.object({
       quantities: z.array(z.number().int().nullable()).optional(),
       results: z.array(
         z.object({
-          pieceIndex: z.number().int().min(0).max(1999),
+          pieceIndex: sheetPieceIndexSchema,
           templateItemId: z.string().guid(),
           values: z.array(z.string().nullable())
         })

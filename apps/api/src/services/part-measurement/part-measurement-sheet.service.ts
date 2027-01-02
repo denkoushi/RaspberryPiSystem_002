@@ -23,7 +23,8 @@ import {
 import { partMeasurementTemplateFullInclude } from './part-measurement-template-include.js';
 import { PartMeasurementSessionService } from './part-measurement-session.service.js';
 import { lockPartMeasurementSheetRow } from './part-measurement-sheet-lock.repository.js';
-import { assertKnownValues, isBlankValue, parseDecimal } from './part-measurement-sheet-known-values.js';
+import { assertKnownValues } from './part-measurement-sheet-known-values.js';
+import { isBlankValue, parseDecimal } from './self-inspection/shared.js';
 import { fkojunWhere, normalizeFkojun, threeKeyFhincdEqualsFilter } from './production-three-key-template-read.js';
 import { findByTemplateFkojunPreference, isTemplateFkojunUsableForSchedule } from './template-fkojun-preference.js';
 import { normalizeFhincd } from './template-candidate-rules.js';

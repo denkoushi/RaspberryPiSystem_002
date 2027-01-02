@@ -72,6 +72,21 @@ describe('MeasurementSheetDraft', () => {
   });
 
   it.each([
+    ['10.0', '10', true],
+    ['010', '10', true],
+    ['.50', '0.5', true],
+    ['-0', '0', true],
+    ['1e3', '1000', true],
+    ['100', '10', false],
+    ['-1', '1', false],
+    ['999999999999.000002', '999999999999.000001', false],
+  ])('compares %s with the saved %s', (typed, saved, same) => {
+    const draft = draftOf(sheet(1, saved));
+    type(draft, 0, typed);
+    expect(draft.hasUnsaved(items)).toBe(!same);
+  });
+
+  it.each([
     ['saved', '12', '3', {}],
     ['mine', '11', '1', { quantity: 1, results: [cell(0, '11')] }],
   ] as const)('resolves a cell and quantity conflict with %s', (keep, value, quantity, expected) => {

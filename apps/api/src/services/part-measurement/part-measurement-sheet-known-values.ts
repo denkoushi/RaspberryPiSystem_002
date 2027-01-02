@@ -1,29 +1,9 @@
-import { Prisma } from '@prisma/client';
+import type { Prisma } from '@prisma/client';
 
 import { ApiError } from '../../lib/errors.js';
+import { isBlankValue, parseDecimal } from './self-inspection/shared.js';
 
 import type { PatchSheetInput } from './part-measurement-sheet.service.js';
-
-export function parseDecimal(value: string | number | null | undefined): Prisma.Decimal | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) return null;
-    return new Prisma.Decimal(String(value));
-  }
-  const s = value.trim();
-  if (s.length === 0) return null;
-  try {
-    return new Prisma.Decimal(s);
-  } catch {
-    return null;
-  }
-}
-
-export function isBlankValue(value: string | number | null | undefined): boolean {
-  if (value === null || value === undefined) return true;
-  if (typeof value === 'string') return value.trim().length === 0;
-  return false;
-}
 
 /**
  * 画面が知らない値を上書き・削除する要求を断る。「今の値 = 送る値」は自分の保存の再送なので通す。
