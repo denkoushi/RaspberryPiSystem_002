@@ -221,9 +221,16 @@ class ReleaseClientTest(Base):
             document['status']['imageSha'] = 'c' * 40
             status.write_text(json.dumps(document))
 
-        for change in (changed, lambda: release.merge_hold.write(hold, True, datetime.now(timezone.utc))):
+        def mac_holds(held):
+            release.merge_hold.write(hold, held, datetime.now(timezone.utc))
+
+        def held_and_cleared():
+            mac_holds(True)
+            mac_holds(False)
+
+        for change in (changed, lambda: mac_holds(True), held_and_cleared):
             write('succeeded')
-            release.merge_hold.write(hold, False, datetime.now(timezone.utc))
+            hold.unlink(missing_ok=True)
             release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
 
             def during_verify(argv, **kwargs):

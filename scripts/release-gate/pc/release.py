@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import merge_hold
-from merge_pr import CLOCK_SLACK, ROOT, STATUS_PATH
+from merge_pr import CLOCK_SLACK, ROOT, STATUS_PATH, read_before_clear
 
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
@@ -58,6 +58,14 @@ def current_image(path: Path) -> str | None:
         return sha_argument(status["imageSha"]) if status["deploying"] is False else None
     except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
         return None
+
+
+def unchanged(status: Path, base: str, hold: Path) -> bool:
+    """True if base still runs and the Mac neither holds nor ended a hold after the status was read."""
+    mac = merge_hold.read(hold)
+    if current_image(status) != base or (mac and mac["held"]):
+        return False
+    return not (mac and read_before_clear(mac, merge_hold.parse_time(json.loads(status.read_text())["readAt"])))
 
 
 def gate(status: Path, sha: str, base: str | None) -> int:
@@ -128,8 +136,7 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         if code != 0:
             return code
         # gate と検証場の間に Mac が反映を始めたら、比べた相手が本番ではなくなる。
-        mac = merge_hold.read(hold)
-        if (mac and mac["held"]) or current_image(status) != base:
+        if not unchanged(status, base, hold):
             print("stopped before deploying: production changed or is held since the gate", file=sys.stderr)
             return 2
         keep = True  # ここから先は、始まったかどうか分からない間は印を残す。
