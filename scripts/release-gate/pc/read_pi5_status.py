@@ -31,6 +31,7 @@ STATUS_KEYS = {"schemaVersion", "observedAt", "deploying", "imageSha", "lastReta
 SSH_COMMAND = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "pi5-release-gate")
 REQUEST = b'{"schemaVersion":1,"command":"status"}\n'
 MAX_OUTPUT = 16 * 1024
+READ_TIMEOUT = 30
 
 
 class ReadFailed(Exception):
@@ -132,7 +133,7 @@ def publish(path: Path, document: dict[str, object]) -> None:
         os.close(directory)
 
 
-def main(argv: list[str], command: Sequence[str] = SSH_COMMAND, timeout: float = 30) -> int:
+def main(argv: list[str], command: Sequence[str] = SSH_COMMAND, timeout: float = READ_TIMEOUT) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
     parser.add_argument("--output", required=True, type=Path)
     output = parser.parse_args(argv).output
