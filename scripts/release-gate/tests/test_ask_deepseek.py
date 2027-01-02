@@ -193,7 +193,8 @@ class AskDeepseekEntryTest(unittest.TestCase):
 
     def test_upstream_status(self):
         for status, expected in ((302, 'unavailable'), (409, 'unavailable'), (500, 'unavailable'),
-                                 (400, 'rejected'), (401, 'rejected'), (413, 'rejected')):
+                                 (400, 'rejected'), (413, 'rejected'), (401, 'not_configured'),
+                                 (403, 'not_configured'), (404, 'not_configured'), (429, 'busy')):
             with self.subTest(status=status):
                 self.status, self.lines = status, [TOKEN.encode()]
                 self.assertEqual(self.error(), expected)
@@ -273,6 +274,9 @@ class AskDeepseekClientTest(unittest.TestCase):
         for options, code, output in cases:
             with self.subTest(options=options):
                 self.assertEqual(self.run_client(stdin='q', **options)[:2], (code, output))
+
+    def test_request_limit_matches_the_entry(self):
+        self.assertEqual(client.MAX_REQUEST, entry.MAX_REQUEST)
 
     def test_not_sent(self):
         for options in ({'stdin': 'a' * 400_000}, {'stdin': ''}, {'argv': [str(self.tmp / 'none')]}):

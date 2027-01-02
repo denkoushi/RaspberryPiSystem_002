@@ -205,8 +205,10 @@ def ask(sources: Sources, config: tuple[str, int, str], request: dict[str, objec
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
     if status != 200:
-        rejected = status is not None and 400 <= status < 500 and status != 409
-        raise Refused("rejected" if rejected else "unavailable")
+        # 鍵や経路の誤りを「長すぎる」と読み違えないように分ける。
+        code = {400: "rejected", 413: "rejected", 401: "not_configured", 403: "not_configured",
+                404: "not_configured", 429: "busy"}.get(status, "unavailable")
+        raise Refused(code)
     content = "".join(parts)
     if not state["complete"]:
         return {"schemaVersion": 1, "error": "incomplete", "content": content}
