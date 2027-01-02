@@ -6,6 +6,7 @@ import { ApiError } from '../../lib/errors.js';
 import { resolveSiteKeyForScopeKey } from '../../lib/site-directory.js';
 import { PRODUCTION_SCHEDULE_DASHBOARD_ID } from './constants.js';
 import { dueManagementLearningEventRepository } from './due-management-learning-event.repository.js';
+import { isGrindingPlanningBoardRowCompleted } from './grinding-planning-board-projection.js';
 import { acquireProductionScheduleParentRowLockInTransaction, acquireProductionScheduleParentRowLocksInTransaction } from './order-assignment/production-schedule-parent-row-lock.service.js';
 import {
   acquireUnifiedOrderSlotLockInTransaction,
@@ -37,9 +38,7 @@ export async function assignProductionScheduleOrderInTransaction(tx: Prisma.Tran
   if (!currentRow) {
     throw new ApiError(404, '対象の行が見つかりません');
   }
-  const isCompleted =
-    currentRow.productionScheduleProgress?.isCompleted === true ||
-    currentRow.productionScheduleExternalCompletion?.isExternallyCompleted === true;
+  const isCompleted = isGrindingPlanningBoardRowCompleted(currentRow);
   if (isCompleted) {
     throw new ApiError(409, '完了済みの行には順位を設定できません', undefined, 'COMPLETED_ITEM');
   }
