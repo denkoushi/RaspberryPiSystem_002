@@ -60,9 +60,8 @@ def current_image(path: Path) -> str | None:
         return None
 
 
-def gate(status: Path, sha: str) -> int:
+def gate(status: Path, sha: str, base: str | None) -> int:
     """0 only if sha has no failure that the running version lacks. There is no way to skip this."""
-    base = current_image(status)
     if base is None:
         print(f"stopped before deploying: running version unknown, stale or being deployed ({status})", file=sys.stderr)
         return 2
@@ -121,12 +120,18 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         merge_hold.write(own, True, datetime.now(timezone.utc))
     keep = False
     try:
-        code = gate(status, sha)
+        base = current_image(status)
+        code = gate(status, sha, base)
         if code != 0:
             return code
         code = ask(ssh, "verify", sha).returncode
         if code != 0:
             return code
+        # gate と検証場の間に Mac が反映を始めたら、比べた相手が本番ではなくなる。
+        mac = merge_hold.read(hold)
+        if (mac and mac["held"]) or current_image(status) != base:
+            print("stopped before deploying: production changed or is held since the gate", file=sys.stderr)
+            return 2
         keep = True  # ここから先は、始まったかどうか分からない間は印を残す。
         started = ask(ssh, "start", sha, stdout=subprocess.PIPE)
         print(started.stdout.decode("utf-8", "replace").strip())

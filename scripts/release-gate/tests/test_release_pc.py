@@ -215,6 +215,27 @@ class ReleaseClientTest(Base):
                 self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
             run.assert_not_called()
             self.assertFalse(held())
+        # gate の後で本番の版が変わるか Mac の印が付いたら、始めない。
+        def changed():
+            document = json.loads(status.read_text())
+            document['status']['imageSha'] = 'c' * 40
+            status.write_text(json.dumps(document))
+
+        for change in (changed, lambda: release.merge_hold.write(hold, True, datetime.now(timezone.utc))):
+            write('succeeded')
+            release.merge_hold.write(hold, False, datetime.now(timezone.utc))
+            release.merge_hold.write(release.merge_hold.run_path(hold), False, datetime.now(timezone.utc))
+
+            def during_verify(argv, **kwargs):
+                if argv[-1] == 'pi5-verify':
+                    change()
+                return mock.Mock(returncode=0, stdout=b'')
+
+            with mock.patch.object(release.subprocess, 'run', side_effect=during_verify) as run:
+                self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
+            self.assertEqual(run.call_count, 2)
+            self.assertFalse(held())
+        release.merge_hold.write(hold, False, datetime.now(timezone.utc))
         write('succeeded')
         release.merge_hold.write(release.merge_hold.run_path(hold), True, datetime.now(timezone.utc))
         with mock.patch.object(release.subprocess, 'run') as run:
