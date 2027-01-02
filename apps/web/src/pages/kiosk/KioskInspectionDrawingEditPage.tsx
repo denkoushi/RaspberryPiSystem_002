@@ -223,12 +223,15 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
         setMessage(null);
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } };
-        if (isPartMeasurementEditLockedError(e)) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+        if (isPartMeasurementEditLockedError(e)) {
+          lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+          draft.markHeldByOther();
+        }
         reportLock(e);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage, reportLock]);
+  }, [nfcEvent, sheet, readOnly, editAccess.allowed, patchSheet, setMessage, reportLock, draft]);
 
   const selectedPoint = points.find((p) => p.id === selectedPointId) ?? null;
 
@@ -244,6 +247,7 @@ function InspectionDrawingSheetEditor({ sheetId }: { sheetId: string | undefined
         showDraft(updated);
       } catch (e: unknown) {
         if (!isRejectedByServer(e)) draft.markUnconfirmed(patch);
+        if (isPartMeasurementEditLockedError(e)) draft.markHeldByOther();
         const found = readMeasurementSheetConflict(e);
         if (found) {
           showConflict(found);

@@ -208,6 +208,7 @@ export function KioskPartMeasurementEditPage() {
         showDraft();
       } catch (e: unknown) {
         if (!isRejectedByServer(e)) draft.markUnconfirmed(patch);
+        if (isPartMeasurementEditLockedError(e)) draft.markHeldByOther();
         const found = readMeasurementSheetConflict(e);
         if (found) showConflict(found);
         if (found && isCurrentView()) setMessageState((prev) => prev?.autosave ? null : prev);
@@ -280,13 +281,16 @@ export function KioskPartMeasurementEditPage() {
         setMessage(null);
       } catch (e: unknown) {
         const err = e as { response?: { data?: { message?: string } } };
-        if (isPartMeasurementEditLockedError(e)) lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+        if (isPartMeasurementEditLockedError(e)) {
+          lockedTagRef.current = { sheetId: sheet.id, uid: nfcEvent.uid };
+          editView.draft.markHeldByOther();
+        }
         if (!isCurrentView()) return;
         reportLock(e, true);
         setMessage(err.response?.data?.message ?? '社員タグの反映に失敗しました。');
       }
     })();
-  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, queueSave, reportLock]);
+  }, [nfcEvent, sheet, clientKey, setMessage, isCurrentView, sheetId, queueSave, reportLock, editView]);
 
   const templateItems = sheet?.template?.items ?? [];
   const drawingPath = sheet?.template?.visualTemplate?.drawingImageRelativePath;

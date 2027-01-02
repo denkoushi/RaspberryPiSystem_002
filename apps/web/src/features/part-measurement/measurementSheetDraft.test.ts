@@ -36,6 +36,45 @@ describe('MeasurementSheetDraft', () => {
     expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '12')], base: { results: [known(0, '10', '11')] } });
   });
 
+  it('keeps the value sent last at the end of the base', () => {
+    const draft = draftOf(sheet(1, '10'));
+    for (const value of ['11', '12', '11']) {
+      type(draft, 0, value);
+      draft.markUnconfirmed(draft.buildPatch(items));
+    }
+    expect(draft.buildPatch(items).base.results).toEqual([known(0, '10', '12', '11')]);
+  });
+
+  it('trusts only the value sent last once another terminal held the sheet, and keeps it unsaved', () => {
+    const draft = draftOf(sheet(1, '10'));
+    type(draft, 0, '11');
+    draft.markUnconfirmed(draft.buildPatch(items));
+    draft.markHeldByOther();
+    expect(draft.merge(sheet(1, '10'))).toBe(false);
+    expect(draft.cells['0:item-1']).toBe('11');
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '11')], base: { results: [known(0, '11', '11')] } });
+  });
+
+  it('keeps a row typed while waiting when another terminal reduced the quantity', () => {
+    const draft = draftOf(sheet(2));
+    type(draft, 0, '11');
+    const patch = draft.buildPatch(items);
+    type(draft, 1, '21');
+    draft.merge(sheet(1, '11'), patch);
+    expect(draft.quantityInput).toBe('2');
+    expect(draft.hasUnsaved(items)).toBe(true);
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(1, '21')], base: { results: [known(1, null)] } });
+    draft.resolveConflict({ quantity: 1, cells: [] }, 'mine');
+    expect(draft.buildPatch(items)).toMatchObject({ quantity: 2, results: [cell(1, '21')], base: { quantities: [1] } });
+  });
+
+  it('takes a reduced quantity from another terminal when no unsaved row is lost', () => {
+    const draft = draftOf(sheet(2, '10', '20'));
+    expect(draft.merge(sheet(1, '10'))).toBe(true);
+    expect(draft.quantityInput).toBe('1');
+    expect(draft.hasUnsaved(items)).toBe(false);
+  });
+
   it('treats 10.0 and 10 as the same value', () => {
     const draft = draftOf(sheet(1, '10'));
     type(draft, 0, '10.0');

@@ -559,7 +559,7 @@ export class PartMeasurementSheetService {
         throw new ApiError(409, '下書き以外は更新できません', undefined, 'PART_MEASUREMENT_STATE_CONFLICT');
       }
       await this.assertDraftEditLock(lockedSheet, clientDeviceId);
-      assertKnownValues(lockedSheet, input);
+      assertKnownValues(lockedSheet, input, clientDeviceId);
       await this.refreshEditLock(tx, id, clientDeviceId ?? undefined);
 
       const data: Prisma.PartMeasurementSheetUpdateInput = {};

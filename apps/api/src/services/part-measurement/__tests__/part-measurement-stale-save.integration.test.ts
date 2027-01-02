@@ -145,6 +145,20 @@ describe('古い画面の保存は別の端末の値を消さない', () => {
     await expectConflict(id, a, second, { cells: [cell(0, '3')] });
   });
 
+  it('応答を失った後に別の端末が元の値へ戻していれば断り、最後に送った値のままなら通す', async () => {
+    const id = await newSheet();
+    await service.patch(id, write(0, '1', [null]), a);
+    await service.patch(id, write(0, '2', ['1']), a);
+    await expire(id);
+    await service.patch(id, write(1, '9', [null]), b);
+    await expire(id);
+    await service.patch(id, write(0, '3', ['1', '2']), a);
+    await expire(id);
+    await service.patch(id, write(0, '1', ['3']), b);
+    await expire(id);
+    await expectConflict(id, a, write(0, '4', ['1', '3']), { cells: [cell(0, '1')] });
+  });
+
   it('10.0 と 10 は同じ値として扱う', async () => {
     const id = await newSheet();
     await service.patch(id, write(0, '10', [null]), a);
@@ -170,6 +184,11 @@ describe('古い画面の保存は別の端末の値を消さない', () => {
     it('減らす行に別の端末の新しい値があれば断る', async () => {
       const id = await savedByOther(write(0, '5', [null], 1), 2);
       await expectConflict(id, a, { quantity: 1, base: { quantities: [2], results: [] } }, { quantity: 2, cells: [cell(0, '5', 1)] });
+    });
+
+    it('知っている個数が無い要求では、別の端末の行を消さない', async () => {
+      const id = await savedByOther(write(0, '5', [null], 1), 2);
+      await expectConflict(id, a, { quantity: 1, base: { results: [] } }, { quantity: 2, cells: [cell(0, '5', 1)] });
     });
 
     it('別の端末が減らした後、範囲外の欄の保存は個数の食い違いになる', async () => {

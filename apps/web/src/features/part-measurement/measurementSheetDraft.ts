@@ -57,7 +57,7 @@ const toCellRef = (key: string): CellRef => {
 
 /**
  * 記録表1枚の、画面の値と、画面が知っている保存済みの値。
- * 知っている値は先頭が保存済みの値、2つ目からは送ったが届いたか分からない値。
+ * 知っている値は先頭が保存済みの値、2つ目からは送ったが届いたか分からない値(最後が最も新しい)。
  * 保存の中身は、送る瞬間の画面から作る(待っている間に他の端末の値が入った欄を古い値へ戻さないため)。
  */
 export class MeasurementSheetDraft {
@@ -127,8 +127,14 @@ export class MeasurementSheetDraft {
       this.known.set(key, [value]);
     }
     this.cells = cells;
-    if (!this.isQuantityChanged()) {
-      const quantity = sheet.quantity ?? null;
+    const quantity = sheet.quantity ?? null;
+    // 他の端末が減らした行に、まだ保存していない値があれば、個数を受け入れず次の保存で選んでもらう。
+    const rows = this.knownQuantities[0] ?? 0;
+    const losesInput = Object.keys(cells).some((key) => {
+      const { pieceIndex } = toCellRef(key);
+      return pieceIndex >= (quantity ?? 0) && pieceIndex < rows && this.isCellChanged(key);
+    });
+    if (!this.isQuantityChanged() && !losesInput) {
       if (quantity !== this.knownQuantities[0]) {
         changed = true;
         this.quantityInput = quantity === null ? '' : String(quantity);
@@ -142,12 +148,23 @@ export class MeasurementSheetDraft {
   markUnconfirmed(sent: MeasurementSheetPatch) {
     const add = (key: string, value: string | null) => {
       const values = this.knownValues(key);
-      if (!values.slice(1).some((v) => sameValue(v, value))) this.known.set(key, [...values, value]);
+      this.known.set(key, [values[0], ...values.slice(1).filter((v) => !sameValue(v, value)), value]);
     };
     for (const r of sent.results ?? []) add(resultKey(r.pieceIndex, r.templateItemId), r.value);
     if (sent.quantity === undefined) return;
-    if (!this.knownQuantities.slice(1).includes(sent.quantity)) this.knownQuantities = [...this.knownQuantities, sent.quantity];
+    const [saved, ...unconfirmed] = this.knownQuantities;
+    this.knownQuantities = [saved, ...unconfirmed.filter((q) => q !== sent.quantity), sent.quantity];
     for (const key of this.known.keys()) if (toCellRef(key).pieceIndex >= sent.quantity) add(key, null);
+  }
+
+  /**
+   * 別の端末が占有していると分かったとき、届いたか分からない欄は、最後に送った値だけを自分の値とする。
+   * 2つ並べるのは、届いたと分かるまで未保存として扱うため。
+   */
+  markHeldByOther() {
+    const lastOnly = <T>(values: T[]) => (values.length > 1 ? [values[values.length - 1], values[values.length - 1]] : values);
+    for (const [key, values] of this.known) this.known.set(key, lastOnly(values));
+    this.knownQuantities = lastOnly(this.knownQuantities);
   }
 
   /** 食い違った欄を、保存済みの値にする(saved)か、画面の値で保存し直せるようにする(mine)。 */
