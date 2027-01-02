@@ -76,6 +76,8 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
   /** maybe は、同時に送った2件が重なった回にだけ出る既知の不具合(順に処理された回は出ないのが正しい)。 */
   fixed: Array<{ name: string; steps: Step[]; known?: string[]; maybe?: string[] }>;
   open: (databaseUrl: string) => Promise<W>;
+  /** 決まった手順1件の時間の上限(ミリ秒)。CI は手元より大幅に遅い。 */
+  fixedTimeout?: number;
   /** 同時に送った片方が、何も保存せずに 500番台で落ちる既知の不具合。当てはまれば rule を返す。 */
   conflict?: (out: Out) => string | null;
 }) {
@@ -225,7 +227,7 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
         const added = Object.keys(known).filter((k) => known[k]! > (before[k] ?? 0));
         expect(added.filter((k) => !maybe.includes(k)).sort()).toEqual([...expectedKnown].sort());
       },
-      120000
+      options.fixedTimeout ?? 120000
     );
 
     it.skipIf(REPLAY)(

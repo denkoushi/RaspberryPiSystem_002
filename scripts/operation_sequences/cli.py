@@ -83,6 +83,20 @@ AREAS = {
         "signage-operation-sequences.integration.test.ts", "SIGNAGE_SEQUENCE_"),
     "client-portal": ("ポータル・端末管理", "src/routes/__tests__/"
         "client-portal-operation-sequences.integration.test.ts", "CLIENT_PORTAL_SEQUENCE_"),
+    "call": ("通話", "src/routes/__tests__/"
+        "call-operation-sequences.integration.test.ts", "CALL_SEQUENCE_"),
+    "purchase-order-lookup": ("購買照会", "src/routes/__tests__/"
+        "purchase-order-lookup-operation-sequences.integration.test.ts", "PURCHASE_LOOKUP_SEQUENCE_"),
+    "import-settings": ("CSV取り込み・Gmail設定", "src/routes/__tests__/"
+        "import-settings-operation-sequences.integration.test.ts", "IMPORT_SETTINGS_SEQUENCE_"),
+    "backup": ("バックアップ", "src/routes/__tests__/"
+        "backup-operation-sequences.integration.test.ts", "BACKUP_SEQUENCE_"),
+    "auth": ("ログイン・セキュリティ", "src/routes/__tests__/"
+        "auth-operation-sequences.integration.test.ts", "AUTH_SEQUENCE_"),
+    "ai-camera": ("AI・監視カメラ", "src/routes/__tests__/"
+        "ai-camera-operation-sequences.integration.test.ts", "AI_CAMERA_SEQUENCE_"),
+    "system-common": ("システム共通", "src/routes/__tests__/"
+        "system-common-operation-sequences.integration.test.ts", "SYSTEM_COMMON_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
