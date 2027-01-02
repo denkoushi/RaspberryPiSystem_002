@@ -11,6 +11,12 @@ export function reorderStateAfterChange(stockQuantity: number, reorderPoint: num
   return reorderPoint == null || stockQuantity > reorderPoint ? { reorderedAt: null } : {};
 }
 
+async function claimReleasedItemTag(tx: Prisma.TransactionClient, tagId: string, compartmentId: string) {
+  // 同じ解放済みタグを2台が同時に付け直しても、先に取った区画からタグを奪わない。
+  const claimed = await tx.inventoryNfcTag.updateMany({ where: { id: tagId, compartmentId: null }, data: { compartmentId } });
+  if (claimed.count === 0) throw new ApiError(409, 'このUIDは既に使用されています');
+}
+
 export async function setReorderPoint(db: PrismaClient, compartmentId: string, reorderPoint: number | null, plant: ProductionSchedulePlant = DEFAULT_INVENTORY_PLANT) {
   if (reorderPoint !== null) {
     nonNegativeInteger(reorderPoint, '発注点');
@@ -70,14 +76,13 @@ export async function bindCompartment(db: PrismaClient, input: {
     const compartment = await tx.inventoryCompartment.create({
       data: { drawerId: drawer.id, inventoryItemId: item.id, stockQuantity: initialQuantity },
     });
+    let tag;
     if (existingTag) {
-      // 解放済みタグを別端末の replaceItemTag / bindCompartment が先に確保していれば 409 でロールバックする。
-      const claimed = await tx.inventoryNfcTag.updateMany({ where: { id: existingTag.id, compartmentId: null }, data: { compartmentId: compartment.id } });
-      if (claimed.count === 0) throw new ApiError(409, 'このUIDは既に使用されています');
+      await claimReleasedItemTag(tx, existingTag.id, compartment.id);
+      tag = { ...existingTag, compartmentId: compartment.id };
+    } else {
+      tag = await tx.inventoryNfcTag.create({ data: { uid: cleanUid, kind: InventoryNfcTagKind.ITEM, compartmentId: compartment.id } });
     }
-    const tag = existingTag
-      ? await tx.inventoryNfcTag.update({ where: { id: existingTag.id }, data: { compartmentId: compartment.id } })
-      : await tx.inventoryNfcTag.create({ data: { uid: cleanUid, kind: InventoryNfcTagKind.ITEM, compartmentId: compartment.id } });
     await tx.inventoryTransaction.create({
       data: {
         action: InventoryTransactionAction.REGISTER,
@@ -353,9 +358,7 @@ export async function replaceItemTag(db: PrismaClient, compartmentId: string, ui
       await tx.inventoryNfcTag.update({ where: { id: compartment.itemTag.id }, data: { compartmentId: null } });
     }
     if (isReleasedItemTag) {
-      // 同じ解放済みタグを2台が同時に付け直しても、先に取った区画からタグを奪わない。
-      const claimed = await tx.inventoryNfcTag.updateMany({ where: { id: existing.id, compartmentId: null }, data: { compartmentId } });
-      if (claimed.count === 0) throw new ApiError(409, 'このUIDは既に使用されています');
+      await claimReleasedItemTag(tx, existing.id, compartmentId);
     }
     const tag = existing
       ? await tx.inventoryNfcTag.update({ where: { id: existing.id }, data: { kind: InventoryNfcTagKind.ITEM, compartmentId } })

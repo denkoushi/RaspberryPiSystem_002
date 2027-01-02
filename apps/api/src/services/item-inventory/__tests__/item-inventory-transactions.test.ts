@@ -391,6 +391,16 @@ describe('bindCompartment', () => {
     }) });
   });
 
+  it('reuses a released ITEM tag via atomic claim without a redundant update', async () => {
+    const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
+    tx.inventoryItem.findUnique.mockResolvedValue({ id: 'item-1', deletedAt: null });
+    tx.inventoryDrawer.findUnique.mockResolvedValue(drawer);
+    const result = await bindCompartment(db as never, { itemId: 'item-1', shelfId: 's-1', drawerId: 'd-1', itemTagUid: 'FREE', initialQuantity: 2 });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-new' } });
+    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
+    expect(result.tag).toMatchObject({ id: 't-free', uid: 'FREE', compartmentId: 'comp-new' });
+  });
+
   it('refuses a released ITEM tag with 409 when another transaction claims it concurrently', async () => {
     const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
     tx.inventoryItem.findUnique.mockResolvedValue({ id: 'item-1', deletedAt: null });

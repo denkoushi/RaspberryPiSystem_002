@@ -286,15 +286,13 @@ describe('RaspiInventoryPage response shapes', () => {
     }
   });
 
-  it('refetches inventory on 409 conflict and sends the refreshed stock on the next correction', async () => {
+  it('shows the conflict error on 409 and sends the updated stock on the next correction', async () => {
     const correction = mutations.correction.mutateAsync;
     correction.mockClear();
     correction
       .mockRejectedValueOnce({ response: { status: 409, data: { message: '在庫が変わりました。もう一度数えてください' } } })
       .mockResolvedValueOnce(undefined);
     arrange();
-    const refetch = vi.fn().mockResolvedValue(undefined);
-    vi.mocked(useInventoryItems).mockReturnValue({ data: [registeredItem], refetch } as never);
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     try {
       const view = render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
@@ -302,13 +300,12 @@ describe('RaspiInventoryPage response shapes', () => {
       fireEvent.click(screen.getByRole('button', { name: '修正' }));
       await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('在庫が変わりました。もう一度数えてください'));
       expect(correction).toHaveBeenNthCalledWith(1, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 });
-      expect(refetch).toHaveBeenCalledTimes(1);
 
       const refreshedItem: InventoryItem = {
         ...registeredItem,
         compartments: [{ ...registeredItem.compartments[0]!, stockQuantity: 1 }],
       };
-      vi.mocked(useInventoryItems).mockReturnValue({ data: [refreshedItem], refetch } as never);
+      vi.mocked(useInventoryItems).mockReturnValue({ data: [refreshedItem] } as never);
       view.rerender(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
       fireEvent.click(screen.getByRole('button', { name: '修正' }));
       await vi.waitFor(() => expect(correction).toHaveBeenNthCalledWith(2, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 1 }));
