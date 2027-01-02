@@ -62,13 +62,26 @@ const toCellRef = (key: string): CellRef => {
  */
 export class MeasurementSheetDraft {
   cells: Record<string, string> = {};
-  quantityInput = '';
+  private quantityText = '';
+  /** 他の端末から取り込んだが、画面の個数の外にあって一度も出していない欄。個数を減らす保存の「知っている値」に入れない。 */
+  private unseen = new Set<string>();
   private known = new Map<string, Array<string | null>>();
   /** 保存済みの値が保存された時刻。サーバーが、別の端末が同じ値へ戻した欄を見分ける。 */
   private savedAt = new Map<string, string | undefined>();
   private knownQuantities: Array<number | null> = [null];
 
+  get quantityInput() {
+    return this.quantityText;
+  }
+
+  set quantityInput(raw: string) {
+    this.quantityText = raw;
+    const rows = parseQuantityInput(raw) ?? 0;
+    for (const key of this.unseen) if (toCellRef(key).pieceIndex < rows) this.unseen.delete(key);
+  }
+
   reset(sheet: PartMeasurementSheetDto) {
+    this.unseen.clear();
     const saved = savedValues(sheet);
     this.cells = Object.fromEntries(saved);
     this.known = new Map([...saved].map(([key, value]) => [key, [value]]));
@@ -85,7 +98,7 @@ export class MeasurementSheetDraft {
       patch.base.quantities = [...this.knownQuantities];
       for (const [key, values] of this.known) {
         const ref = toCellRef(key);
-        if (ref.pieceIndex >= screenQuantity && values.some((v) => v !== null)) patch.base.results.push({ ...ref, values: [...values], savedAt: this.savedAt.get(key) });
+        if (ref.pieceIndex >= screenQuantity && !this.unseen.has(key) && values.some((v) => v !== null)) patch.base.results.push({ ...ref, values: [...values], savedAt: this.savedAt.get(key) });
       }
     }
     const results: NonNullable<MeasurementSheetPatch['results']> = [];
@@ -120,6 +133,7 @@ export class MeasurementSheetDraft {
       for (const key of this.known.keys()) if (toCellRef(key).pieceIndex >= sent.quantity) this.known.set(key, [null]);
     }
     let changed = false;
+    const arrived: string[] = [];
     const cells = { ...this.cells };
     for (const key of new Set([...saved.keys(), ...this.known.keys()])) {
       const value = saved.get(key) ?? null;
@@ -131,6 +145,7 @@ export class MeasurementSheetDraft {
       if (!isSame) {
         changed = true;
         cells[key] = value ?? '';
+        if (value !== null) arrived.push(key);
       }
       this.known.set(key, [value]);
       this.savedAt.set(key, times.get(key));
@@ -150,6 +165,8 @@ export class MeasurementSheetDraft {
       }
       this.knownQuantities = [quantity];
     }
+    const screenRows = parseQuantityInput(this.quantityInput) ?? 0;
+    for (const key of arrived) if (toCellRef(key).pieceIndex >= screenRows) this.unseen.add(key);
     return changed;
   }
 
@@ -192,6 +209,7 @@ export class MeasurementSheetDraft {
       const key = resultKey(c.pieceIndex, c.templateItemId);
       this.known.set(key, [c.value]);
       this.savedAt.set(key, c.savedAt);
+      this.unseen.delete(key);
       if (keep === 'saved') cells[key] = c.value ?? '';
     }
     this.cells = cells;

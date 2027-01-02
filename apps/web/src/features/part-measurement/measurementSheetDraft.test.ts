@@ -105,6 +105,25 @@ describe('MeasurementSheetDraft', () => {
     expect(draft.hasUnsaved(items)).toBe(false);
   });
 
+  it('does not remove a value from another terminal that was never on the screen when reducing the quantity', () => {
+    const draft = draftOf(sheet(2, '10'));
+    draft.quantityInput = '1';
+    draft.merge(sheet(2, '10', '20'));
+    expect(draft.buildPatch(items)).toEqual({ quantity: 1, base: { quantities: [2], results: [] } });
+    draft.resolveConflict({ quantity: 2, cells: [cell(1, '20')] }, 'mine');
+    expect(draft.buildPatch(items).base.results).toEqual([known(1, '20')]);
+  });
+
+  it('knows a value from another terminal once the quantity brings its row back on the screen', () => {
+    const draft = draftOf(sheet(2, '10'));
+    draft.quantityInput = '1';
+    draft.merge(sheet(2, '10', '20'));
+    draft.quantityInput = '2';
+    expect(draft.cells['1:item-1']).toBe('20');
+    draft.quantityInput = '1';
+    expect(draft.buildPatch(items).base.results).toEqual([known(1, '20')]);
+  });
+
   it('treats 10.0 and 10 as the same value', () => {
     const draft = draftOf(sheet(1, '10'));
     type(draft, 0, '10.0');
