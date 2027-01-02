@@ -57,6 +57,8 @@ AREAS = {
                      "manual-order-operation-sequences.integration.test.ts", "MANUAL_ORDER_SEQUENCE_"),
     "part-measurement": ("部品測定", "src/routes/__tests__/"
                          "part-measurement-operation-sequences.integration.test.ts", "PART_MEASUREMENT_SEQUENCE_"),
+    "torque-wrench": ("トルクレンチ", "src/routes/__tests__/"
+                      "torque-wrench-operation-sequences.integration.test.ts", "TORQUE_WRENCH_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
