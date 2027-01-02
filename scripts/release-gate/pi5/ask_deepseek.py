@@ -61,7 +61,8 @@ def connection(host: str, port: int, timeout: float) -> http.client.HTTPConnecti
 class Sources:
     # root だけが書けるフォルダ。接続先の gateway ファイルを置き、排他にも使う(プログラムを写し直しても変わらない)。
     config_dir: Path = Path("/etc/deepseek-ask")
-    env_file: Path = Path("/opt/RaspberryPiSystem_002/infrastructure/docker/.env")
+    # 反映のたびに Vault の鍵が入る、業務 API と同じ鍵のファイル(root 0600)。infrastructure/docker/.env の鍵は古いことがある。
+    env_file: Path = Path("/etc/raspi-business-hermes-chat/compose.env")
     connect: Callable[..., http.client.HTTPConnection] = connection
     drop: Callable[[], None] = drop_privileges
     log: Callable[[str], None] = write_log
@@ -96,7 +97,7 @@ def read_file(path: Path) -> str:
 def read_config(env_file: Path, gateway_file: Path) -> tuple[str, int, str]:
     """Return (host, port, token).
 
-    .env is writable without root, so only the token comes from it. The destination comes from a root-owned file.
+    Only the token comes from the env file. The destination comes from a separate root-owned file.
     """
     try:
         values = {}
