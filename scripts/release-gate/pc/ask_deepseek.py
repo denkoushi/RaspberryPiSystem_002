@@ -46,7 +46,7 @@ def build_request(args: argparse.Namespace) -> dict[str, object]:
             parts.append(f"===== {name} =====\n" + Path(name).read_text(encoding="utf-8"))
     # 質問は最後に置く。同じ資料へ続けて質問すると、DeepSeek が先頭の読み込みを使い回せる。
     if args.question:
-        parts.append(args.question)
+        parts.append(f"===== 質問 =====\n{args.question}" if parts else args.question)
     request: dict[str, object] = {"schemaVersion": 1, "prompt": "\n".join(parts), "thinking": args.thinking}
     if args.system:
         request["system"] = Path(args.system).read_text(encoding="utf-8")
