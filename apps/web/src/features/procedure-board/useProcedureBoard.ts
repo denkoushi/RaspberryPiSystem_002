@@ -16,7 +16,7 @@ type Job = { id: string; change?: BoardChange; run?: (board: BoardResponse) => P
 // One session per route. All writes (including display events and AI decisions) use this queue.
 function createSession(procedureId: string, refreshProposals: (proposalId?: string) => Promise<FormatProposal | undefined>) {
   let state: State = { pending: 0, forbidden: false, busy: false, stopped: false };
-  let active = true; let generation = 0; let running = false; let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = true; let generation = 0; let running = false; let inFlight = false; let timer: ReturnType<typeof setTimeout> | undefined;
   let deferred: Suggestions | undefined; let work: Work | undefined; let retryMs = 0; let retryAt = 0;
   const jobs: Job[] = []; const listeners = new Set<() => void>(); const shown = new Set<string>();
   const publish = (patch: Partial<State>) => {
@@ -49,11 +49,15 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             tickWork(job.work);
             change.event.payload = { ...change.event.payload, materialId: job.work.materialId, workId: job.work.workId, activeMs: Math.floor(job.work.activeMs) };
           }
+          inFlight = true;
           const result = job.events ? (await procedureBoardApi.events(procedureId, before.version, job.events), undefined) : change ? await procedureBoardApi.save(procedureId, before.version, change.layout, { ...change.event, id: job.id })
             : await job.run!(before);
+          inFlight = false;
           if (!active) break;
           jobs.shift(); retryMs = 0; retryAt = 0;
-          if (job.work) { tickWork(job.work); job.work.completed = true; recordWork(job.work); }
+          if (job.work && !jobs.some(queued => queued.work?.workId === job.work!.workId)) {
+            tickWork(job.work); job.work.completed = true; recordWork(job.work);
+          }
           if (result) {
             // Reapply edits made while the request was in flight; never replace them with a late response.
             let draft = result.layout;
@@ -61,6 +65,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             publish({ board: result, draft: JSON.stringify(draft) === JSON.stringify(state.draft) ? state.draft : draft, error: undefined });
           } else publish({ error: undefined });
         } catch (error) {
+          inFlight = false;
           if (!active) break;
           const status = httpStatus(error);
           const data = (error as { response?: { data?: { code?: string; errorCode?: string } } })?.response?.data;
@@ -75,6 +80,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             continue;
           }
           if (job.events && status === 409) {
+            const workEvents = job.events.filter(event => event.type === 'material_work');
             jobs.shift(); retryMs = 0; retryAt = 0;
             publish({ error: undefined });
             if (!state.busy && !jobs.some(queued => queued.change || queued.run)) {
@@ -82,6 +88,16 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
                 const latest = await procedureBoardApi.get(procedureId);
                 if (active && !state.stopped && !state.busy && !jobs.some(queued => queued.change || queued.run) && latest.version > state.board!.version) {
                   publish({ board: latest, draft: latest.layout });
+                  for (const event of workEvents) {
+                    const workId = String(event.payload.workId);
+                    if (jobs.some(queued => queued.work?.workId === workId)) continue;
+                    const prior = stripPendingWork(workId);
+                    append([{ ...event, id: crypto.randomUUID(), payload: {
+                      ...event.payload,
+                      activeMs: Math.max(prior.activeMs, Number(event.payload.activeMs)),
+                      completed: prior.completed || event.payload.completed === true,
+                    } }]);
+                  }
                 }
               } catch (refreshError) { readError(refreshError); }
             }
@@ -97,6 +113,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
         }
       }
     } finally {
+      inFlight = false;
       running = false;
       if (!state.busy && !jobs.length && deferred) { const next = deferred; deferred = undefined; void receive(next); }
     }
@@ -137,27 +154,29 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
     if (document.visibilityState !== 'hidden') value.activeMs = Math.min(86400000, value.activeMs + Math.max(0, Math.min(now, value.activity + 60000) - value.tick));
     value.tick = now;
   }
-  function stripPendingWork(workId: string): boolean {
+  function stripPendingWork(workId: string): { completed: boolean; activeMs: number } {
     let completed = false;
-    for (let i = jobs.length - 1; i >= (running ? 1 : 0); i--) {
+    let activeMs = 0;
+    for (let i = jobs.length - 1; i >= (inFlight ? 1 : 0); i--) {
       const queued = jobs[i];
       if (!queued.events) continue;
       const kept: BoardEvent[] = [];
       for (const event of queued.events) {
         if (event.type === 'material_work' && event.payload.workId === workId) {
           if (event.payload.completed === true) completed = true;
+          if (typeof event.payload.activeMs === 'number') activeMs = Math.max(activeMs, event.payload.activeMs);
         } else kept.push(event);
       }
       if (kept.length === 0) jobs.splice(i, 1);
       else queued.events = kept;
     }
-    return completed;
+    return { completed, activeMs };
   }
   function recordWork(value: Work) {
-    if (!value.completed && jobs.some(queued => queued.work?.workId === value.workId)) return;
-    const completed = stripPendingWork(value.workId) || value.completed;
+    if (jobs.some(queued => queued.work?.workId === value.workId)) return;
+    const prior = stripPendingWork(value.workId);
     append([{ id: crypto.randomUUID(), type: 'material_work', payload: { materialId: value.materialId, workId: value.workId,
-      activeMs: Math.floor(value.activeMs), completed } }]);
+      activeMs: Math.max(prior.activeMs, Math.floor(value.activeMs)), completed: prior.completed || value.completed } }]);
   }
   function touch(materialId?: string) {
     if (state.forbidden || state.stopped) return;
