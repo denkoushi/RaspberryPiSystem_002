@@ -798,6 +798,7 @@ model OrderPlacementEvent {
   /// 製造order配下の分配枝番号（1 始まり。履歴上は LEGACY も 1）
   branchNo                     Int                      @default(1)
   actionType                   OrderPlacementActionType @default(LEGACY)
+  isStale                      Boolean?                 @map("is_stale")
   placedAt                     DateTime                 @default(now())
   createdAt                    DateTime                 @default(now())
 
@@ -821,6 +822,17 @@ model OrderPlacementBranchState {
   updatedAt                    DateTime @updatedAt
 
   @@unique([manufacturingOrderBarcodeRaw, branchNo])
+  @@index([manufacturingOrderBarcodeRaw])
+}
+
+/// 削除された分配枝の時刻（削除より前に読んだ未送信が配置を戻さないための墓標）
+model OrderPlacementBranchTombstone {
+  manufacturingOrderBarcodeRaw String
+  branchNo                     Int
+  deletedAt                    DateTime
+  updatedAt                    DateTime @updatedAt
+
+  @@id([manufacturingOrderBarcodeRaw, branchNo])
   @@index([manufacturingOrderBarcodeRaw])
 }
 

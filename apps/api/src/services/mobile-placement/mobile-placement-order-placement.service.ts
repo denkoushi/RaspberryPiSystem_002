@@ -10,6 +10,7 @@ import { findProductionSchedulePlacementSnapshot } from '../production-schedule/
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 import { invalidateMobileDataVersions } from './mobile-local-data.service.js';
 import { normalizeSlipToken } from './mobile-placement-slip-match.js';
+import { lockOrderPlacementOrder } from './order-placement-branch.service.js';
 
 type PartShelfUsage = { shelfCodeRaw: string; count: number; lastPlacedAt: Date };
 
@@ -80,16 +81,33 @@ async function findReplay(clientRecordId: string, db: Prisma.TransactionClient =
   });
   // 初回に古い記録と判定された再送は、同じく stale と今の枝を返す（初回の応答を再現する）。
   const branchFilter = event.branchNo === 0 ? { gt: 0 } : 0;
-  const newerAtFirst = await db.orderPlacementEvent.findFirst({ where: {
-    manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, id: { not: event.id },
-    createdAt: { lt: event.createdAt }, placedAt: { gt: event.placedAt },
-    OR: [{ branchNo: event.branchNo }, { branchNo: branchFilter }]
-  }, orderBy: { placedAt: 'desc' } });
-  const current = newerAtFirst && (state ?? await db.orderPlacementBranchState.findFirst({
-    where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: newerAtFirst.branchNo }
-  }));
-  if (current) {
-    return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+  if (event.isStale === true) {
+    const current = state ?? await db.orderPlacementBranchState.findFirst({
+      where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: branchFilter },
+      orderBy: { updatedAt: 'desc' }
+    });
+    if (current) {
+      return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+    }
+    return {
+      event,
+      branchState: { id: '', branchNo: event.branchNo, shelfCodeRaw: '' },
+      resolvedRowId: null,
+      action: 'stale' as const
+    };
+  }
+  if (event.isStale === null || event.isStale === undefined) {
+    const newerAtFirst = await db.orderPlacementEvent.findFirst({ where: {
+      manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, id: { not: event.id },
+      createdAt: { lt: event.createdAt }, placedAt: { gt: event.placedAt },
+      OR: [{ branchNo: event.branchNo }, { branchNo: branchFilter }]
+    }, orderBy: { placedAt: 'desc' } });
+    const current = newerAtFirst && (state ?? await db.orderPlacementBranchState.findFirst({
+      where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: newerAtFirst.branchNo }
+    }));
+    if (current) {
+      return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+    }
   }
   // 再送までの間に枝が削除されていても、登録済みとして応答しスマホ側の再送を止める。
   const branchState = state ?? { id: '', branchNo: event.branchNo, shelfCodeRaw: event.shelfCodeRaw };
@@ -216,7 +234,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   try {
     const result = await prisma.$transaction(async (tx) => {
       // Serialize stamp exclusivity and numbering for this order, including legacy callers.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`order-placement:${manufacturingOrderStored}`}, 0))`;
+      await lockOrderPlacementOrder(tx, manufacturingOrderStored);
       if (input.clientRecordId) {
         const replay = await findReplay(input.clientRecordId, tx);
         if (replay) return replay;
@@ -254,7 +272,8 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
             shelfCodeRaw: shelfStored, manufacturingOrderBarcodeRaw: manufacturingOrderStored,
             branchNo: state.branchNo, slipKind: state.slipKind,
             csvDashboardRowId: state.csvDashboardRowId,
-            scheduleSnapshot: (state.scheduleSnapshot ?? {}) as Prisma.InputJsonValue, actionType: 'MOVE_BRANCH'
+            scheduleSnapshot: (state.scheduleSnapshot ?? {}) as Prisma.InputJsonValue, actionType: 'MOVE_BRANCH',
+            isStale: stale
           } });
           if (stale) {
             return { event, branchState: state, resolvedRowId: state.csvDashboardRowId, action: 'stale' as const };
@@ -281,6 +300,15 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
         nextBranch = Math.max(maxBranch._max.branchNo ?? 0, maxEventBranch._max.branchNo ?? 0) + 1;
       }
 
+      const tombstones = await tx.orderPlacementBranchTombstone.findMany({
+        where: {
+          manufacturingOrderBarcodeRaw: manufacturingOrderStored,
+          OR: [{ branchNo: nextBranch }, { branchNo: nextBranch === 0 ? { gt: 0 } : 0 }]
+        }
+      });
+      const staleTombstone = tombstones.some((t) => placedAt < t.deletedAt);
+      const staleCreate = Boolean(staleConflict || staleTombstone);
+
       const createdEv = await tx.orderPlacementEvent.create({
         data: {
           ...pick,
@@ -293,13 +321,19 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
           csvDashboardRowId,
           scheduleSnapshot: scheduleJson,
           branchNo: nextBranch,
-          actionType: 'CREATE_BRANCH'
+          actionType: 'CREATE_BRANCH',
+          isStale: staleCreate
         }
       });
 
-      if (staleConflict) {
-        return { event: createdEv, branchState: newestConflict.state,
-          resolvedRowId: newestConflict.state.csvDashboardRowId, action: 'stale' as const };
+      if (staleCreate) {
+        const fallbackBranch = newestConflict?.state ?? { id: '', branchNo: nextBranch, shelfCodeRaw: '' };
+        return {
+          event: createdEv,
+          branchState: fallbackBranch,
+          resolvedRowId: newestConflict?.state.csvDashboardRowId ?? null,
+          action: 'stale' as const
+        };
       }
       if (conflicts.length > 0) {
         await tx.orderPlacementBranchState.deleteMany({ where: { id: { in: conflicts.map((state) => state.id) } } });

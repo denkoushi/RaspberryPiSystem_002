@@ -19,6 +19,7 @@ const tx = {
   $executeRaw: vi.fn(),
   orderPlacementEvent: { create: vi.fn(), aggregate: vi.fn(), findFirst: vi.fn(), findUnique: vi.fn(), findUniqueOrThrow: vi.fn() },
   orderPlacementBranchState: { aggregate: vi.fn(), create: vi.fn(), findMany: vi.fn(), findUnique: vi.fn(), update: vi.fn(), deleteMany: vi.fn() },
+  orderPlacementBranchTombstone: { findMany: vi.fn() },
 };
 
 describe('order placement schedule snapshot compatibility', () => {
@@ -32,6 +33,7 @@ describe('order placement schedule snapshot compatibility', () => {
     vi.mocked(prisma.orderPlacementEvent.findFirst).mockResolvedValue(null);
     tx.orderPlacementEvent.findUniqueOrThrow.mockResolvedValue({ id: 'old-event', placedAt: new Date(0) });
     tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([]);
     vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
     vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate, { ...candidate, rowId: 'later' }]);
     tx.orderPlacementBranchState.aggregate.mockResolvedValue({ _max: { branchNo: 2 } });
@@ -63,7 +65,7 @@ describe('order placement schedule snapshot compatibility', () => {
     expect(tx.orderPlacementEvent.create).toHaveBeenCalledExactlyOnceWith({ data: {
       clientDeviceId: 'device', shelfCodeRaw: 'shelf', manufacturingOrderBarcodeRaw: '100',
       csvDashboardRowId: 'first', scheduleSnapshot: expectedSnapshot, branchNo: 3, actionType: 'CREATE_BRANCH',
-      clientRecordId: undefined, slipKind: 'manufacturing_order', placedAt: expect.any(Date),
+      clientRecordId: undefined, slipKind: 'manufacturing_order', placedAt: expect.any(Date), isStale: false,
     } });
     expect(tx.orderPlacementBranchState.create).toHaveBeenCalledExactlyOnceWith({ data: {
       manufacturingOrderBarcodeRaw: '100', branchNo: 3, shelfCodeRaw: 'shelf', csvDashboardRowId: 'first',
@@ -424,6 +426,95 @@ describe('order placement replay of stale records', () => {
     expect(prisma.orderPlacementEvent.findFirst).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({
       createdAt: { lt: event.createdAt }, placedAt: { gt: event.placedAt }, OR: [{ branchNo: 0 }, { branchNo: { gt: 0 } }]
     }) }));
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('rejects a placement scanned before a related tombstone without resurrecting the branch', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-27T12:00:00Z'));
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate]);
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'first', rowData: {} } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 0, deletedAt: new Date('2026-10-27T11:00:00Z') }
+    ]);
+    tx.orderPlacementEvent.create.mockResolvedValue({ id: 'stale-ev', branchNo: 0, isStale: true });
+
+    const result = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-10-27T10:00:00Z', clientRecordId: 'offline-old'
+    });
+    expect(result).toEqual({
+      event: { id: 'stale-ev', branchNo: 0, isStale: true },
+      branchState: { id: '', branchNo: 0, shelfCodeRaw: '' },
+      resolvedRowId: null,
+      action: 'stale'
+    });
+    expect(tx.orderPlacementEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ branchNo: 0, actionType: 'CREATE_BRANCH', isStale: true })
+    });
+    expect(tx.orderPlacementBranchState.create).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('creates a new placement when scanned at or after the tombstone deletedAt', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-10-27T12:00:00Z'));
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate]);
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'first', rowData: {} } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([]);
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 0, deletedAt: new Date('2026-10-27T11:00:00Z') }
+    ]);
+    tx.orderPlacementEvent.create.mockResolvedValue({ id: 'new-ev', branchNo: 0, isStale: false });
+    tx.orderPlacementBranchState.create.mockResolvedValue({ id: 'new-branch', branchNo: 0, shelfCodeRaw: 'shelf' });
+
+    const result = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-10-27T11:00:01Z', clientRecordId: 'after-delete'
+    });
+    expect(result).toMatchObject({ action: 'created', branchState: { id: 'new-branch' } });
+    expect(tx.orderPlacementEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ isStale: false })
+    });
+    expect(tx.orderPlacementBranchState.create).toHaveBeenCalledOnce();
+    vi.useRealTimers();
+  });
+
+  it('replays a tombstone-stale event as stale without resurrecting or misclassifying', async () => {
+    const event = {
+      id: 'stale-ev', manufacturingOrderBarcodeRaw: '100', branchNo: 0, shelfCodeRaw: 'shelf',
+      csvDashboardRowId: 'first', actionType: 'CREATE_BRANCH', isStale: true
+    };
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(event as never);
+    vi.mocked(prisma.orderPlacementBranchState.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+
+    const result = await registerOrderPlacement({ ...input, branchNo: 0, clientRecordId: 'offline-old' });
+    expect(result).toEqual({
+      event, branchState: { id: '', branchNo: 0, shelfCodeRaw: '' }, resolvedRowId: null, action: 'stale'
+    });
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it('replays a non-stale event as created without querying older event heuristic', async () => {
+    const event = {
+      id: 'ok-ev', manufacturingOrderBarcodeRaw: '100', branchNo: 0, shelfCodeRaw: 'shelf',
+      csvDashboardRowId: 'first', actionType: 'CREATE_BRANCH', isStale: false
+    };
+    const state = { id: 'b1', branchNo: 0, shelfCodeRaw: 'shelf', csvDashboardRowId: 'first' };
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(event as never);
+    vi.mocked(prisma.orderPlacementBranchState.findUnique).mockResolvedValue(state as never);
+
+    const result = await registerOrderPlacement({ ...input, branchNo: 0, clientRecordId: 'ok-record' });
+    expect(result).toEqual({ event, branchState: state, resolvedRowId: 'first', action: 'created' });
+    expect(prisma.orderPlacementEvent.findFirst).not.toHaveBeenCalled();
     expect(prisma.$transaction).not.toHaveBeenCalled();
   });
 });
