@@ -412,6 +412,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     async step([kind, values]: Step) {
       const t = (values[0] ?? 0) % 2;
       this.executed.push([kind, values]);
+      // 実行できなくても、行を開くなど端末の状態を変えた手順は、流し直しのために残す。
+      const before = JSON.stringify(this.terminals);
       // 追加が届きやすいように、追加欄が開いていなければ先に「＋」を押して UID を入れる（どちらも画面の操作）。
       const terminal = this.terminals[t]!;
       if (kind === 'tagAdd' && terminal.list.length && !(terminal.tagUid && terminal.list.some((m) => m.id === terminal.addingId))) {
@@ -422,7 +424,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       if (ran) {
         stats.commands[kind] = (stats.commands[kind] ?? 0) + 1;
         await this.verify();
-      } else this.executed.pop();
+      } else if (JSON.stringify(this.terminals) === before) this.executed.pop();
       this.outcomes += ran ? 'o' : '-';
     }
   }

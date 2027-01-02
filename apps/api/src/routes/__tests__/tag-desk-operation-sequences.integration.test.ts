@@ -606,12 +606,14 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     async step([kind, values]: Step) {
       const t = (values[0] ?? 0) % 2;
       this.executed.push([kind, values]);
+      // 実行できなくても、行を開くなど端末の状態を変えた手順は、流し直しのために残す。
+      const before = JSON.stringify(this.terminals);
       await this.navigate(this.terminals[t]!, kind, values);
       const ran = await this.run(t, kind, values);
       if (ran) {
         stats.commands[kind] = (stats.commands[kind] ?? 0) + 1;
         await this.verify();
-      } else this.executed.pop();
+      } else if (JSON.stringify(this.terminals) === before) this.executed.pop();
       this.outcomes += ran ? 'o' : '-';
     }
   }

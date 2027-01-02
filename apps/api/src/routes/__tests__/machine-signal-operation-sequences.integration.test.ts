@@ -583,6 +583,8 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     async step([kind, values]: Step) {
       const t = (values[0] ?? 0) % 2;
       this.executed.push([kind, values]);
+      // 実行できなくても、行を開くなど端末の状態を変えた手順は、流し直しのために残す。
+      const before = JSON.stringify(this.terminals);
       // 入力と保存が届きやすいように、編集欄が開いていなければ先に行を押す（どれも画面の操作）。
       const terminal = this.terminals[t]!;
       if ((kind === 'field' || kind === 'override') && !terminal.selected.length && terminal.list.length) {
@@ -592,7 +594,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       if (ran) {
         stats.commands[kind] = (stats.commands[kind] ?? 0) + 1;
         await this.verify();
-      } else this.executed.pop();
+      } else if (JSON.stringify(this.terminals) === before) this.executed.pop();
       this.outcomes += ran ? 'o' : '-';
     }
   }
