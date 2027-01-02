@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { maskPath } from './screen-log.mjs';
 
-const DEFAULT_APP = fileURLToPath(new URL('../../apps/web/src/App.tsx', import.meta.url));
+export const DEFAULT_APP = fileURLToPath(new URL('../../apps/web/src/App.tsx', import.meta.url));
 const WRAPPERS = ['Suspense', 'RouteLoadingScreen', 'lazyRouteElement', 'KioskPrintWebUpdate'];
 
 // ---- ソースの走査 ----
