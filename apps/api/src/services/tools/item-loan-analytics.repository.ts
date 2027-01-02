@@ -115,7 +115,7 @@ export class ItemLoanAnalyticsRepository implements IItemLoanAnalyticsRepository
         FROM bounds
       ),
       borrows AS (
-        SELECT date_trunc('month', (l."borrowedAt" AT TIME ZONE ${tzSql}))::date AS m,
+        SELECT date_trunc('month', ((l."borrowedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tzSql}))::date AS m,
                COUNT(*)::bigint AS c
         FROM "Loan" l
         WHERE ${PHOTO_LOAN_WHERE}
@@ -123,7 +123,7 @@ export class ItemLoanAnalyticsRepository implements IItemLoanAnalyticsRepository
         GROUP BY 1
       ),
       returns AS (
-        SELECT date_trunc('month', (l."returnedAt" AT TIME ZONE ${tzSql}))::date AS m,
+        SELECT date_trunc('month', ((l."returnedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tzSql}))::date AS m,
                COUNT(*)::bigint AS c
         FROM "Loan" l
         WHERE ${PHOTO_LOAN_WHERE}

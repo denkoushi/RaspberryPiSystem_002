@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { ciWorkerDatabaseUrl } from '../../../../test/ci-worker-database.js';
-import { RiggingLoanAnalyticsRepository } from '../rigging-loan-analytics.repository.js';
+import type { RiggingLoanAnalyticsRepository } from '../rigging-loan-analytics.repository.js';
 
 const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const PREFIX = `RGA${process.pid.toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
@@ -20,6 +20,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     beforeAll(async () => {
       process.env.DATABASE_URL = url;
       ({ prisma: db } = await import('../../../../lib/prisma.js'));
+      const { RiggingLoanAnalyticsRepository } = await import('../rigging-loan-analytics.repository.js');
       repo = new RiggingLoanAnalyticsRepository(db);
 
       const employee = await db.employee.create({
