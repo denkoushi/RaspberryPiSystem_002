@@ -159,8 +159,36 @@ class ReleaseClientTest(Base):
                 self.assertEqual(release.main([action, SHA]), 3)
             self.assertEqual(run.call_args.args[0], [*release.SSH, alias])
             self.assertEqual(json.loads(run.call_args.kwargs['input']), {'schemaVersion': 1, 'sha': SHA})
-        status = self.tmp / 'status.json'
-        status.write_text(json.dumps({'ok': True, 'readAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                                      'status': {'imageSha': SHA, 'deploying': False, 'health': 'ok'}}))
-        self.assertEqual(quiet(release.main, ['wait', SHA], status=status)[0], 0)
-        self.assertEqual(quiet(release.main, ['wait', 'b' * 40, '--timeout', '0'], status=status)[0], 1)
+        status, hold = self.tmp / 'status.json', self.tmp / 'hold.json'
+        run_id = '20270102-000000-abcdef'
+
+        def write(state):
+            status.write_text(json.dumps({
+                'ok': True, 'readAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                'status': {'imageSha': SHA, 'deploying': False, 'health': 'ok',
+                           'lastRetainedRun': {'runId': run_id, 'state': state}}}))
+
+        def held():
+            return release.merge_hold.read(hold)['held']
+
+        for state, code in (('succeeded', 0), ('failed', 1)):
+            write(state)
+            self.assertEqual(quiet(release.main, ['wait', SHA, '--run-id', run_id], status=status)[0], code)
+        self.assertEqual(quiet(release.main, ['wait', SHA, '--run-id', 'x', '--timeout', '0'], status=status)[0], 1)
+
+        started = json.dumps({'schemaVersion': 1, 'started': True, 'runId': run_id}).encode()
+        refused = json.dumps({'schemaVersion': 1, 'error': 'stopped'}).encode()
+        unknown = json.dumps({'schemaVersion': 1, 'error': 'start_unknown'}).encode()
+        for replies, code, still_held in (
+                ([(1, b'')], 1, False),
+                ([(0, b''), (2, refused)], 2, False),
+                ([(0, b''), (0, started)], 0, False),
+                ([(0, b''), (2, unknown)], 2, True)):
+            write('succeeded')
+            results = [mock.Mock(returncode=rc, stdout=out) for rc, out in replies]
+            with mock.patch.object(release.subprocess, 'run', side_effect=results):
+                self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], code)
+            self.assertEqual(held(), still_held)
+        with mock.patch.object(release.subprocess, 'run') as run:
+            self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)
+            run.assert_not_called()

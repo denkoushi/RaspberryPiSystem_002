@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Run by agent: release.py verify|start|wait <sha>.
+"""Run by agent: release.py run|verify|start <sha>, or wait <sha> --run-id <id>.
+
+run: holds PC merges, then verify, start and wait. 0 deployed, 1 failed or unfinished, 2 refused.
 
 verify: 0 passed, 1 failed, 2 refused, 3 busy, 255 unreachable.
-start: 0 started, 2 refused, 255 unreachable. wait: 0 deployed, 1 not within the limit.
+start: 0 started, 2 refused, 255 unreachable. wait: 0 deployed, 1 failed or not within the limit.
 """
 from __future__ import annotations
 
@@ -16,6 +18,11 @@ from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
+# ファイルの場所を指定して読み込む試験でも、隣の部品を import できるようにする。
+sys.path.append(str(Path(__file__).resolve().parent))
+
+import merge_hold
+
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
 ALIASES = {"verify": "pi5-verify", "start": "pi5-release"}
@@ -28,34 +35,93 @@ def sha_argument(value: str) -> str:
     return value
 
 
-def deployed(path: Path, sha: str) -> bool:
+def finished(path: Path, run_id: str) -> tuple[str, object] | None:
+    """("succeeded"|"failed", running image SHA) once the started run is over, else None."""
     try:
         document = json.loads(path.read_text())
         read_at = datetime.strptime(document["readAt"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
         status = document["status"]
-        return (document["ok"] is True and (datetime.now(timezone.utc) - read_at).total_seconds() < 300
-                and status["imageSha"] == sha and status["deploying"] is False and status["health"] == "ok")
+        last = status["lastRetainedRun"]
+        if (document["ok"] is not True or (datetime.now(timezone.utc) - read_at).total_seconds() >= 300
+                or last["runId"] != run_id or status["deploying"] is not False):
+            return None
+        if last["state"] == "failed":
+            return "failed", status["imageSha"]
+        if last["state"] == "succeeded" and status["health"] == "ok":
+            return "succeeded", status["imageSha"]
     except (OSError, ValueError, KeyError, TypeError):
-        return False
+        pass
+    return None
 
 
-def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS, interval: float = 30) -> int:
+def wait(path: Path, sha: str, run_id: str, timeout: float, interval: float) -> int | None:
+    """0 deployed, 1 failed, None if still unfinished at the limit."""
+    deadline = time.monotonic() + timeout
+    while not (result := finished(path, run_id)):
+        if time.monotonic() >= deadline:
+            print("not finished within the limit", file=sys.stderr)
+            return None
+        time.sleep(interval)
+    state, image = result
+    # 文書だけの変更などでは前の版の成果物を使うので、画像の版は依頼の SHA と違うことがある。
+    print(f"{state}: run {run_id}, requested {sha}, running image {image}")
+    return 0 if state == "succeeded" else 1
+
+
+def ask(ssh: Sequence[str], action: str, sha: str, **output: object) -> subprocess.CompletedProcess[bytes]:
+    request = json.dumps({"schemaVersion": 1, "sha": sha}) + "\n"
+    return subprocess.run([*ssh, ALIASES[action]], input=request.encode(), **output)
+
+
+def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval: float, hold: Path) -> int:
+    # 確かめている間に main が進むと Pi5 が断るので、その間の PC からのマージを止める。
+    with merge_hold.locked(hold):
+        state = merge_hold.read(hold)
+        if state and state["held"]:
+            print(merge_hold.describe(state, datetime.now(timezone.utc)), file=sys.stderr)
+            return 2
+        merge_hold.write(hold, True, datetime.now(timezone.utc))
+    keep = False
+    try:
+        code = ask(ssh, "verify", sha).returncode
+        if code != 0:
+            return code
+        keep = True  # ここから先は、始まったかどうか分からない間は印を残す。
+        started = ask(ssh, "start", sha, stdout=subprocess.PIPE)
+        print(started.stdout.decode("utf-8", "replace").strip())
+        try:
+            reply = json.loads(started.stdout)
+        except ValueError:
+            reply = {}
+        if started.returncode != 0 or "runId" not in reply:
+            keep = reply.get("error") in (None, "start_unknown", "invalid_response")
+            return 2
+        result = wait(status, sha, reply["runId"], timeout, interval)
+        keep = result is None
+        return 1 if result is None else result
+    finally:
+        if keep:
+            print("merge hold is kept; check Pi5, then: merge_hold.py clear", file=sys.stderr)
+        else:
+            with merge_hold.locked(hold):
+                merge_hold.write(hold, False, datetime.now(timezone.utc))
+
+
+def main(argv: list[str], ssh: Sequence[str] = SSH, status: Path = STATUS, interval: float = 30,
+         hold: Path | None = None) -> int:
     parser = argparse.ArgumentParser(allow_abbrev=False)
-    parser.add_argument("action", choices=("verify", "start", "wait"))
+    parser.add_argument("action", choices=("run", "verify", "start", "wait"))
     parser.add_argument("sha", type=sha_argument)
-    parser.add_argument("--timeout", type=float, default=3600, help="wait only, seconds")
+    parser.add_argument("--run-id", help="wait only: the runId that start returned")
+    parser.add_argument("--timeout", type=float, default=3600, help="run and wait, seconds")
     args = parser.parse_args(argv)
+    if args.action == "run":
+        return release(ssh, status, args.sha, args.timeout, interval, hold or merge_hold.default_path())
     if args.action == "wait":
-        deadline = time.monotonic() + args.timeout
-        while not deployed(status, args.sha):
-            if time.monotonic() >= deadline:
-                print("not deployed within the limit", file=sys.stderr)
-                return 1
-            time.sleep(interval)
-        print("deployed")
-        return 0
-    request = json.dumps({"schemaVersion": 1, "sha": args.sha}) + "\n"
-    return subprocess.run([*ssh, ALIASES[args.action]], input=request.encode()).returncode
+        if not args.run_id:
+            parser.error("wait needs --run-id")
+        return 0 if wait(status, args.sha, args.run_id, args.timeout, interval) == 0 else 1
+    return ask(ssh, args.action, args.sha).returncode
 
 
 if __name__ == "__main__":

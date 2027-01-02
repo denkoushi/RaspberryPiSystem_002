@@ -16,9 +16,15 @@ related_docs:
 
 ## 流れ
 
-1. `python3 scripts/release-gate/pc/release.py verify <SHA>`: 検証場の利用者が、main の先端の版を検証場の19番に立て、3本の台本を流す。
-2. `python3 scripts/release-gate/pc/release.py start <SHA>`: 反映の利用者が、6時間以内の合格がある版だけを Pi5 に頼む。
-3. `python3 scripts/release-gate/pc/release.py wait <SHA>`: 状態の記録で、版が変わり、反映が終わり、健康なことを待つ。
+`python3 scripts/release-gate/pc/release.py run <SHA>` の1つで、次を順に行う。その間は [PC のマージの停止の印](./pc-merge-gate.md) を付ける(Pi5 は main の先端しか受けないため)。
+
+1. 検証場の利用者が、main の先端の版を検証場の19番に立て、3本の台本を流す。合否は `/var/lib/pi5-verify/results/<SHA>.json` にも残る。
+2. 反映の利用者が、6時間以内の合格がある版だけを Pi5 に頼む。
+3. 状態の記録で、始めた実行番号が成功して健康なことを待つ。動いている画像の版も表示する。文書だけの変更などでは前の版の成果物を使うので、依頼の SHA と違うことがある。
+
+始まったかどうか分からない時と、時間内に終わらない時は、印を残す。Pi5 を確かめてから `merge_hold.py clear` する。
+途中で失敗して同じ版を始め直せない(`not_forward`)ときは、直しの PR をマージして新しい版を反映するか、Mac から復旧する。
+マージを PC に切り替えるまでの間は、Mac も `run` の途中でマージしない。
 
 Pi5 は、次を全部自分で確かめて始める: 停止の印がない、ほかの反映が動いていない、SHA が main の先端、必須の検査が合格、今の版から前へ進む。
 渡せる指定は SHA だけで、対象は Pi5 の管理者が書いたファイルで決まる。
@@ -30,6 +36,8 @@ Pi5 は、次を全部自分で確かめて始める: 停止の印がない、�
 - 検証場の合否を確かめるのは PC だけで、Pi5 は知らない。
 - 戻すときは、取り消しの PR をマージして同じ道で反映する。古い版を直接は指定できない。
 - 3本のどれかに前からの不具合があると、全部の反映が止まる。
+- 検証場の台本は反映する版の物を、合否を書く利用者と同じ利用者で動かす。壊れた版は合否も書き換えられる。
+- 取り消しの PR は、適用済みの DB の移行やデータの変更を戻さない。移行を含む版は [反映の手順](../guides/deployment.md) の移行と戻しの判定に従い、旧版が新しい DB で動かないときは反映を止めて Mac から復旧する。
 
 ## 止め方
 
@@ -113,5 +121,5 @@ sudo loginctl enable-linger V
 
 ## 戻し方
 
-- Pi5: 足した sudo の行と `authorized_keys` の行を消す。`/etc/release-gate/`、`/var/lib/release-gate/`、`start_release.py` を消す。状態の読み取りはそのまま。
-- PC: `pi5release`、`/usr/local/lib/pi5-release/`、`/etc/pi5-release/`、`/var/lib/pi5-verify/` を消し、`V` の `authorized_keys` の行を消す。
+- Pi5: 足した sudo の行と `authorized_keys` の行を消す。`/etc/release-gate/`、`/var/lib/release-gate/`、`start_release.py` を消す。`/var/log/release-gate/` も消す。状態の読み取りはそのまま。
+- PC: `pi5release`、`/usr/local/lib/pi5-release/`、`/etc/pi5-release/`、`/var/lib/pi5-verify/` を消し、`V` の `authorized_keys` の行を消し、このために付けた linger を `sudo loginctl disable-linger V` で戻す。
