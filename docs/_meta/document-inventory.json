@@ -16,16 +16,16 @@
   },
   "summary": {
     "documentCount": 887,
-    "totalLines": 205668,
-    "totalBytes": 18113411,
+    "totalLines": 205707,
+    "totalBytes": 18119870,
     "withFrontmatter": 383,
     "withStatus": 180,
     "sourceOfTruthDeclared": 118,
     "execPlanReferences": 57,
     "questionMarkCorruptionDocuments": 2,
     "replacementCharacterDocuments": 1,
-    "longLineDocuments": 53,
-    "localLinkCount": 6140,
+    "longLineDocuments": 54,
+    "localLinkCount": 6141,
     "brokenLocalLinkCount": 60,
     "documentsOver1000Lines": 29,
     "documentsOver3000Lines": 6,
@@ -514,8 +514,8 @@
     },
     {
       "path": "AGENTS.md",
-      "lineCount": 74,
-      "byteSize": 8043,
+      "lineCount": 75,
+      "byteSize": 8486,
       "hasFrontmatter": false,
       "title": "AI Agent Entry Point",
       "status": null,
@@ -22342,7 +22342,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 268,
+      "inboundCount": 269,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -22636,7 +22636,7 @@
     {
       "path": "docs/guides/feature-check-status.md",
       "lineCount": 49,
-      "byteSize": 2159,
+      "byteSize": 2207,
       "hasFrontmatter": false,
       "title": "全機能の点検状況",
       "status": null,
@@ -23357,10 +23357,10 @@
     },
     {
       "path": "docs/guides/operation-sequence-check.md",
-      "lineCount": 100,
-      "byteSize": 26606,
+      "lineCount": 103,
+      "byteSize": 28280,
       "hasFrontmatter": false,
-      "title": "操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり)",
+      "title": "操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働)",
       "status": null,
       "source_of_truth": null,
       "localLinks": [
@@ -23373,7 +23373,12 @@
       "inboundCount": 2,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
-      "longLines": [],
+      "longLines": [
+        {
+          "line": 34,
+          "length": 1001
+        }
+      ],
       "referencesExecPlan": false
     },
     {
@@ -23464,8 +23469,8 @@
     },
     {
       "path": "docs/guides/pc-verification-site.md",
-      "lineCount": 185,
-      "byteSize": 28207,
+      "lineCount": 186,
+      "byteSize": 28485,
       "hasFrontmatter": false,
       "title": "検証場(自宅の Ubuntu PC)の使い方",
       "status": null,
@@ -36069,7 +36074,7 @@
     {
       "path": "docs/plans/all-feature-check-execplan.md",
       "lineCount": 120,
-      "byteSize": 11685,
+      "byteSize": 11703,
       "hasFrontmatter": false,
       "title": "全機能総点検の仕組み(ExecPlan)",
       "status": null,
@@ -44615,13 +44620,18 @@
     },
     {
       "path": "docs/runbooks/pc-merge-gate.md",
-      "lineCount": 46,
-      "byteSize": 4639,
+      "lineCount": 80,
+      "byteSize": 8632,
       "hasFrontmatter": false,
       "title": "自宅の PC からアプリの PR をマージする道具",
       "status": null,
       "source_of_truth": null,
       "localLinks": [
+        {
+          "href": "../guides/deployment.md",
+          "targetPath": "docs/guides/deployment.md",
+          "exists": true
+        },
         {
           "href": "../plans/mac-less-release-approval-execplan.md",
           "targetPath": "docs/plans/mac-less-release-approval-execplan.md",
@@ -44668,7 +44678,7 @@
     {
       "path": "docs/runbooks/pc-release.md",
       "lineCount": 125,
-      "byteSize": 8741,
+      "byteSize": 8746,
       "hasFrontmatter": true,
       "title": "自宅の PC から業務用 Pi5 へ反映する",
       "status": "active",
