@@ -281,7 +281,7 @@ class AskDeepseekClientTest(unittest.TestCase):
                                            '--question', '何?', str(first), '-'], stdin='標準入力')
         self.assertEqual((code, output), (0, '答え\n'))
         self.assertEqual(json.loads(self.sent.read_bytes()), {
-            'schemaVersion': 1, 'prompt': f'何?\n===== {first} =====\n中身\n標準入力',
+            'schemaVersion': 1, 'prompt': f'===== {first} =====\n中身\n標準入力\n===== 質問 =====\n何?',
             'system': '役', 'maxTokens': 9, 'thinking': True})
         self.run_client(['--question', '何?'], stdin='読まない')
         self.assertEqual(json.loads(self.sent.read_bytes())['prompt'], '何?')

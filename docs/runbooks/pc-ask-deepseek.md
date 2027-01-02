@@ -29,7 +29,7 @@ python3 scripts/release-gate/pc/ask_deepseek.py --question '不具合の原因�
 echo '短い質問' | python3 scripts/release-gate/pc/ask_deepseek.py
 ```
 
-`--system <ファイル>`、`--max-tokens <1〜16384、既定8192>`、`--thinking` を足せる。ファイルは順につなぐ。標準入力は、質問もファイルも無い時か、`-` を書いた時に読む。
+`--system <ファイル>`、`--max-tokens <1〜16384、既定8192>`、`--thinking` を足せる。ファイルは順につなぎ、`--question` の質問はその後ろに置く(同じ資料へ続けて聞くと、読み込みが使い回されて速い)。標準入力は、質問もファイルも無い時か、`-` を書いた時に読む。
 答えは標準出力、状態は標準エラーに出る。終了コードは、成功が 0、途中まで(切断、時間切れ、出力の上限)が 3、失敗が 2。
 
 ## 止め方
