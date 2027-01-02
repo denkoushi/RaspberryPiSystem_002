@@ -238,6 +238,12 @@ const FIXED: Fixed[] = [
     conflicts: 1,
     steps: [s('open', 0), s('qty', 0, 2), s('save', 0, 0), s('expire', 0), s('open', 1), s('qty', 1, 3), s('type', 1, 4, 0), s('save', 1, 0),
       s('expire', 1), s('qty', 0, 1), s('save', 0, 0), s('resolve', 0, 0)]
+  },
+  {
+    name: '個数を減らして未保存のまま引き継いでも、他の端末の行は黙って消さない',
+    stage: 0,
+    conflicts: 1,
+    steps: [s('open', 0), ...SHARED.slice(0, -1), s('qty', 0, 1), s('nfc', 0), s('takeover', 0), s('resolve', 0, 0)]
   }
 ];
 
@@ -719,7 +725,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         case 'qty':
           if (readOnly) return false;
           view.draft.quantityInput = String((v[1] ?? 1) % 4);
-          view.shownQuantities.add((v[1] ?? 1) % 4);
+          this.remember(view); // 行が増えれば、取り込んであった値が画面に出る
           return true;
         case 'save':
           if (!view || view.sheet.status !== 'DRAFT' || web.parseQuantityInput(view.draft.quantityInput) === null) return false;

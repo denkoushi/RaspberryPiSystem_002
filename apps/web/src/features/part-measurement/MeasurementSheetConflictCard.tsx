@@ -1,7 +1,7 @@
 import { Button } from '../../components/ui/Button';
 import { Card } from '../../components/ui/Card';
 
-import { resultKey, type MeasurementSheetConflict } from './measurementSheetDraft';
+import { parseQuantityInput, resultKey, type MeasurementSheetConflict } from './measurementSheetDraft';
 
 /** 別端末が保存した値と食い違ったときに、欄ごとの値を並べてどちらを使うか選ぶ。 */
 export function MeasurementSheetConflictCard({ conflict, cells, quantityInput, items, showPieceNumber, busy, onResolve }: {
@@ -23,7 +23,9 @@ export function MeasurementSheetConflictCard({ conflict, cells, quantityInput, i
       const name = [showPieceNumber ? `個体${cell.pieceIndex + 1}` : '', String(item?.displayMarker ?? '').trim(), item?.measurementLabel]
         .filter(Boolean)
         .join(' ');
-      return { key, name, mine: cells[key] ?? '', saved: cell.value ?? '' };
+      // 自分が個数を減らして消す行に、自分の値は無い。
+      const removed = cell.pieceIndex >= (parseQuantityInput(quantityInput) ?? 0);
+      return { key, name, mine: removed ? '' : cells[key] ?? '', saved: cell.value ?? '' };
     })
   ];
   return (
