@@ -67,6 +67,14 @@ AREAS = {
         "machines-operation-sequences.integration.test.ts", "MACHINES_SEQUENCE_"),
     "machine-signal": ("設備稼働", "src/routes/__tests__/"
         "machine-signal-operation-sequences.integration.test.ts", "MACHINE_SIGNAL_SEQUENCE_"),
+    "production-schedule": ("生産スケジュール", "src/routes/__tests__/"
+        "production-schedule-operation-sequences.integration.test.ts", "PRODUCTION_SCHEDULE_SEQUENCE_"),
+    "due-management": ("納期管理", "src/routes/__tests__/"
+        "due-management-operation-sequences.integration.test.ts", "DUE_MANAGEMENT_SEQUENCE_"),
+    "load-balancing": ("負荷調整", "src/routes/__tests__/"
+        "load-balancing-operation-sequences.integration.test.ts", "LOAD_BALANCING_SEQUENCE_"),
+    "progress-overview": ("進捗一覧", "src/routes/__tests__/"
+        "progress-overview-operation-sequences.integration.test.ts", "PROGRESS_OVERVIEW_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
