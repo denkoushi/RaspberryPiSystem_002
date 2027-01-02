@@ -12,9 +12,11 @@ import type { GrindingPlanningBoardResponse as Board, PlanningBoardOperation as 
 // A placement names only its destination. A source-only order must also wait.
 export function waitsForDeparture(data: OutboxData, placement: Operation, next: Operation) {
   if (placement.siteKey !== next.siteKey || placement.plant !== next.plant) return false;
-  // A placement renumbers its lane, so it must not overtake an unsent pin there: the pin's reply would arrive older than the server row.
-  // Every later placement waits, as one waiting on its own would be overtaken by the next.
-  if (placement.operationType === 'pins' && next.operationType === 'placements') return placement.state === 'pending' || placement.state === 'sending';
+  // A placement may renumber any row of its lanes. If it and a pin overtook each other, a resent pin would be answered with
+  // the row as it was before the renumbering. So the two kinds are sent in the order they were made, whatever their lanes.
+  const ordered = placement.operationType === 'pins' && next.operationType === 'placements' ||
+    placement.operationType === 'placements' && next.operationType === 'pins';
+  if (ordered) return placement.state === 'pending' || placement.state === 'sending';
   const lanes = next.expected.laneRevisions;
   if (!lanes) return false;
   const omitted = 'omitLaneRevisions' in placement.payload && placement.payload.omitLaneRevisions;
