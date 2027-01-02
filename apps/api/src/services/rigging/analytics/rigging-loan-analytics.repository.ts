@@ -25,7 +25,7 @@ export class RiggingLoanAnalyticsRepository implements IRiggingLoanAnalyticsRepo
     const tzSql = timeZoneSql(input.timeZone);
     const monthOffset = input.monthlyMonths - 1;
     const gearMonthlyFilter = input.riggingGearId
-      ? Prisma.sql`AND l."riggingGearId" = ${input.riggingGearId}::uuid`
+      ? Prisma.sql`AND l."riggingGearId" = ${input.riggingGearId}`
       : Prisma.sql`AND l."riggingGearId" IS NOT NULL`;
 
     const monthlyRows = await this.db.$queryRaw<
@@ -44,7 +44,7 @@ export class RiggingLoanAnalyticsRepository implements IRiggingLoanAnalyticsRepo
         FROM bounds
       ),
       borrows AS (
-        SELECT date_trunc('month', (l."borrowedAt" AT TIME ZONE ${tzSql}))::date AS m,
+        SELECT date_trunc('month', ((l."borrowedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tzSql}))::date AS m,
                COUNT(*)::bigint AS c
         FROM "Loan" l
         WHERE l."cancelledAt" IS NULL
@@ -52,7 +52,7 @@ export class RiggingLoanAnalyticsRepository implements IRiggingLoanAnalyticsRepo
         GROUP BY 1
       ),
       returns AS (
-        SELECT date_trunc('month', (l."returnedAt" AT TIME ZONE ${tzSql}))::date AS m,
+        SELECT date_trunc('month', ((l."returnedAt" AT TIME ZONE 'UTC') AT TIME ZONE ${tzSql}))::date AS m,
                COUNT(*)::bigint AS c
         FROM "Loan" l
         WHERE l."cancelledAt" IS NULL

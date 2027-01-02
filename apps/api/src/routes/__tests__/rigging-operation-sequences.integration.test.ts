@@ -7,12 +7,6 @@
  * - 持出集計: /kiosk/rigging-analytics(対象月と今日。吊具で絞ることもある)
  * 画面にない送り方も流す: 吊具の返却 API(/rigging-gears/return。端末の送信待ちに種類はあるが、送る画面がない)。
  * 圏外のまま翌日に送る持出は、読み取った時刻を26時間前にして表す。
- * 既知の不具合: 集計を吊具で絞ると必ず 400 になる(services/rigging/analytics/rigging-loan-analytics.repository.ts が
- * 文字列の列 riggingGearId を ::uuid と比べる)。この失敗だけは数えて通す。直れば絞った時の件数も同じ決まりで確かめるので、
- * そのときに isKnownFilterDefect の分岐を消す。
- * 既知の不具合2: 月ごとの推移は、日本時間で月初の18時より前の持出・返却を前の月に数える(同じファイルの
- * `"borrowedAt" AT TIME ZONE` が UTC の時刻を日本時間として読む)。絞った集計の合計を比べる所でこのずれだけを数えて通すが、
- * 不具合1のため今はそこまで進まない。直れば trendShifts の後ろの値を消す。
  */
 import { randomUUID } from 'node:crypto';
 
@@ -68,14 +62,7 @@ const isDefect = (error: unknown, steps: Step[]) => steps.length > 0 && (
   || (error instanceof Error && error.message.includes('決まり'))
 );
 
-/** 吊具で絞った集計の既知の不具合(冒頭)。ほかの失敗は通さない。 */
-const isKnownFilterDefect = (status: number, body: string) =>
-  status === 400 && body.includes('operator does not exist: text = uuid');
-
-/** 月を決める時にずらす時間。0が正しく、-18時間は既知の不具合2。 */
-const trendShifts = [0, -18 * 60 * 60_000];
-
-const stats = { runs: 0, saves: 0, knownFilterDefect: 0, knownMonthDefect: 0, commands: {} as Record<string, number>, refused: {} as Record<string, number> };
+const stats = { runs: 0, saves: 0, commands: {} as Record<string, number>, refused: {} as Record<string, number> };
 const count = (bucket: Record<string, number>, key: string) => { bucket[key] = (bucket[key] ?? 0) + 1; };
 
 let db: typeof import('../../lib/prisma.js').prisma;
@@ -278,10 +265,6 @@ class Terminals {
       method: 'GET', url: `/api/rigging-gears/loan-analytics?${query}`,
       headers: { 'x-client-key': devices[dev]!.apiKey }
     });
-    if (filter !== undefined && isKnownFilterDefect(res.statusCode, res.body)) {
-      stats.knownFilterDefect++;
-      return;
-    }
     if (res.statusCode !== 200) throw new Error(`決まりZ[サーバーの失敗を返さない]: 集計 ${res.statusCode} ${res.body}`);
     const got = res.json() as import('@raspi-system/shared-types').RiggingLoanAnalyticsResponse;
     const loans = [...this.loans.values()].filter((l) => l.state !== 'cancelled' && (filter === undefined || l.gear === filter));
@@ -321,15 +304,15 @@ class Terminals {
     }
     // 吊具で絞ると、件数の合計と月ごとの推移もその吊具の分だけになる。
     if (filter === undefined) return;
-    const month = (at: string, shift = 0) => jstDay(new Date(Date.parse(at) + shift)).slice(0, 7);
+    const month = (at: string) => jstDay(at).slice(0, 7);
     const [year, last] = month(range.to.toISOString()).split('-').map(Number);
-    const totalWith = (shift: number) => ({
+    const right = JSON.stringify({
       open: loans.filter((l) => l.state === 'active').length, overdue: 0, gears: 1,
       borrows: borrows(loans), returns: returns(loans),
       trend: Array.from({ length: range.months }, (_, i) => {
         const key = new Date(Date.UTC(year!, last! - range.months + i, 1)).toISOString().slice(0, 7);
-        return [key, loans.filter((l) => month(l.borrowedAt, shift) === key).length,
-          loans.filter((l) => l.returnedAt && month(l.returnedAt, shift) === key).length].join('|');
+        return [key, loans.filter((l) => month(l.borrowedAt) === key).length,
+          loans.filter((l) => l.returnedAt && month(l.returnedAt) === key).length].join('|');
       })
     });
     const s = got.summary;
@@ -338,12 +321,9 @@ class Terminals {
       borrows: s.periodBorrowCount, returns: s.periodReturnCount,
       trend: got.monthlyTrend.map((m) => [m.yearMonth, m.borrowCount, m.returnCount].join('|'))
     };
-    const [right, shifted] = trendShifts.map((shift) => JSON.stringify(totalWith(shift)));
-    if (JSON.stringify(told) === right) return;
-    if (JSON.stringify(told) !== shifted) {
+    if (JSON.stringify(told) !== right) {
       throw new Error(`決まりA[持出集計は取消を除いた貸出と合う]: 合計 ${JSON.stringify(told)} 期待 ${right}`);
     }
-    stats.knownMonthDefect++;
   }
 
   /** 1回の通信。返事が届かなければ undefined。 */
@@ -598,7 +578,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
   }, 120000);
 
   it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
-    Object.assign(stats, { runs: 0, saves: 0, knownFilterDefect: 0, knownMonthDefect: 0, commands: {}, refused: {} });
+    Object.assign(stats, { runs: 0, saves: 0, commands: {}, refused: {} });
     const started = Date.now();
     let last: { steps: Step[]; error: unknown } | undefined;
     let other: unknown;
@@ -623,7 +603,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
       ), { numRuns: RUNS, seed: SEED, interruptAfterTimeLimit: TIME_LIMIT_MS, markInterruptAsFailure: false, endOnFailure: false });
     } finally {
       await (active as Promise<unknown> | undefined)?.catch(() => undefined);
-      console.log(`吊具の持出・返却 ${stats.runs} 通り、成功: ${JSON.stringify(stats.commands)}、断られた: ${JSON.stringify(stats.refused)}、吊具で絞った集計の既知の失敗: ${stats.knownFilterDefect}、月ずれ: ${stats.knownMonthDefect}`);
+      console.log(`吊具の持出・返却 ${stats.runs} 通り、成功: ${JSON.stringify(stats.commands)}、断られた: ${JSON.stringify(stats.refused)}`);
       emit({
         type: 'random', seed: SEED, runs: stats.runs, saves: stats.saves, commands: stats.commands,
         interrupted: Date.now() - started >= TIME_LIMIT_MS,
