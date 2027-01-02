@@ -48,6 +48,22 @@ describe('inventory stock mutation caches', () => {
     expect(invalidate.mock.calls.map(([input]) => input?.queryKey)).toEqual([['inventory-history'], ['inventory-locations'], ['inventory-tags']]);
   });
 
+  it('invalidates inventory-items when a correction fails with 409 and skips invalidation on other errors', async () => {
+    const { invalidate, hook } = setup();
+    vi.mocked(correctInventoryStock).mockRejectedValueOnce({ response: { status: 409 } });
+    await act(async () => {
+      await expect(hook.result.current.correction.mutateAsync({ compartmentId: 'c1', desiredQuantity: 8, expectedBeforeQuantity: 10 })).rejects.toBeDefined();
+    });
+    expect(invalidate.mock.calls.map(([input]) => input?.queryKey)).toEqual([['inventory-items']]);
+
+    invalidate.mockClear();
+    vi.mocked(correctInventoryStock).mockRejectedValueOnce({ response: { status: 400 } });
+    await act(async () => {
+      await expect(hook.result.current.correction.mutateAsync({ compartmentId: 'c1', desiredQuantity: 8, expectedBeforeQuantity: 10 })).rejects.toBeDefined();
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
   it('invalidates exactly the four stock keys when cancelling', async () => {
     vi.mocked(cancelInventoryTransaction).mockResolvedValue({ transaction: { ...transaction, action: 'CANCEL' } } as never);
     const { invalidate, hook } = setup();

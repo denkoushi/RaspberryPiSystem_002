@@ -280,7 +280,64 @@ describe('RaspiInventoryPage response shapes', () => {
       expect(correctionButton).toBeEnabled();
       expect(correctionButton).toHaveClass('bg-sky-600');
       fireEvent.click(correctionButton);
-      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0 }));
+      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0, expectedBeforeQuantity: 4 }));
+      await vi.waitFor(() => expect(input).toHaveValue(null));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('shows the conflict error on 409 and sends the updated stock on the next correction', async () => {
+    const correction = mutations.correction.mutateAsync;
+    correction.mockClear();
+    correction
+      .mockRejectedValueOnce({ response: { status: 409, data: { message: '在庫が変わりました。もう一度数えてください' } } })
+      .mockResolvedValueOnce(undefined);
+    arrange();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      const input = screen.getByLabelText('修正後在庫');
+      fireEvent.change(input, { target: { value: '2' } });
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('在庫が変わりました。もう一度数えてください'));
+      expect(correction).toHaveBeenNthCalledWith(1, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 });
+      expect(input).toHaveValue(2);
+
+      const refreshedItem: InventoryItem = {
+        ...registeredItem,
+        compartments: [{ ...registeredItem.compartments[0]!, stockQuantity: 1 }],
+      };
+      vi.mocked(useInventoryItems).mockReturnValue({ data: [refreshedItem] } as never);
+      view.rerender(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(correction).toHaveBeenNthCalledWith(2, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 1 }));
+      await vi.waitFor(() => expect(input).toHaveValue(null));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
+  it('keeps the stock baseline captured when typing started even if items refetch before submit', async () => {
+    const correction = mutations.correction.mutateAsync;
+    correction.mockClear();
+    correction.mockResolvedValueOnce(undefined);
+    arrange();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('修正後在庫'), { target: { value: '2' } });
+
+      // Background refetch updates displayed stock while the user still holds the typed value.
+      const refetchedItem: InventoryItem = {
+        ...registeredItem,
+        compartments: [{ ...registeredItem.compartments[0]!, stockQuantity: 1 }],
+      };
+      vi.mocked(useInventoryItems).mockReturnValue({ data: [refetchedItem] } as never);
+      view.rerender(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 }));
     } finally {
       confirm.mockRestore();
     }

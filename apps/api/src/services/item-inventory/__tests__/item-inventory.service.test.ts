@@ -397,7 +397,8 @@ describe('ItemInventoryService safety boundaries', () => {
       inventoryCompartment: { create: vi.fn().mockResolvedValue(compartment) },
       inventoryNfcTag: {
         findUnique: vi.fn().mockResolvedValue(releasedTag),
-        update: vi.fn().mockResolvedValue({ ...releasedTag, compartmentId: compartment.id }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn(),
         create: vi.fn(),
       },
       inventoryTransaction: { create: vi.fn().mockResolvedValue({ id: 'transaction-2' }) },
@@ -412,10 +413,11 @@ describe('ItemInventoryService safety boundaries', () => {
       initialQuantity: 0,
     });
 
-    expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({
-      where: { id: releasedTag.id },
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({
+      where: { id: releasedTag.id, compartmentId: null },
       data: { compartmentId: compartment.id },
     });
+    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
     expect(tx.inventoryNfcTag.create).not.toHaveBeenCalled();
   });
 });

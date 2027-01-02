@@ -61,6 +61,7 @@ import {
   type InventoryItem,
   type InventoryOptionField,
 } from '../client';
+import { isConflictError } from '../isConflictError';
 import { inventoryKeys, itemInventoryQueryKeys } from '../queryKeys/itemInventory';
 
 import type { InventoryToolScope } from '@raspi-system/shared-types';
@@ -258,7 +259,15 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
       void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll });
       invalidateStock();
     } }),
-    correction: useMutation({ mutationFn: (input: Parameters<typeof correctInventoryStock>[0]) => send(() => correctInventoryStock(input, accessPassword, plant)), onSuccess: updateStock }),
+    correction: useMutation({
+      mutationFn: (input: Parameters<typeof correctInventoryStock>[0]) => send(() => correctInventoryStock(input, accessPassword, plant)),
+      onSuccess: updateStock,
+      onError: (error) => {
+        if (isConflictError(error)) {
+          void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll });
+        }
+      },
+    }),
     setReorderPoint: useMutation({ mutationFn: ({ id, reorderPoint }: { id: string; reorderPoint: number | null }) => send(() => setInventoryReorderPoint(id, reorderPoint, accessPassword, plant)), onSuccess: invalidate }),
     setOrdered: useMutation({ mutationFn: ({ id, ordered }: { id: string; ordered: boolean }) => send(() => setInventoryOrdered(id, ordered, accessPassword, plant)), onSuccess: invalidate }),
     restock: useMutation({ mutationFn: (input: Parameters<typeof restockInventoryCompartment>[0]) => send(() => restockInventoryCompartment(input, accessPassword, plant)), onSuccess: invalidate }),

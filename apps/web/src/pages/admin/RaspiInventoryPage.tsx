@@ -13,6 +13,7 @@ import {
   useInventoryLocations,
   useInventoryMutations,
 } from '../../api/hooks';
+import { isConflictError } from '../../api/isConflictError';
 import { ProtectedImage } from '../../components/common/ProtectedImage';
 import { InventoryPhotoDialog } from '../../components/kiosk/InventoryPhotoDialog';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
@@ -122,6 +123,7 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
   const [newDrawerNumber, setNewDrawerNumber] = useState(1);
   const [newShelfId, setNewShelfId] = useState('');
   const [corrections, setCorrections] = useState<Record<string, string>>({});
+  const [correctionBaselines, setCorrectionBaselines] = useState<Record<string, number>>({});
   const [replacementUids, setReplacementUids] = useState<Record<string, string>>({});
   const [moveDrawers, setMoveDrawers] = useState<Record<string, string>>({});
   const [actionError, setActionError] = useState<string | null>(null);
@@ -305,14 +307,47 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
     }
   };
 
-  const submitCorrection = async (compartmentId: string) => {
+  const clearCorrectionBaseline = (compartmentId: string) => {
+    setCorrectionBaselines((current) => {
+      if (!(compartmentId in current)) return current;
+      const next = { ...current };
+      delete next[compartmentId];
+      return next;
+    });
+  };
+
+  const updateCorrectionInput = (compartmentId: string, value: string, currentStock: number) => {
+    setCorrections((current) => ({ ...current, [compartmentId]: value }));
+    if (!value) {
+      clearCorrectionBaseline(compartmentId);
+      return;
+    }
+    setCorrectionBaselines((current) => (compartmentId in current ? current : { ...current, [compartmentId]: currentStock }));
+  };
+
+  const submitCorrection = async (compartmentId: string, currentStock: number) => {
     const raw = corrections[compartmentId] ?? '';
     if (!raw.trim()) { setActionError('修正後在庫を入力してください（0は入力できます）'); return; }
     const desired = Number(raw);
     if (!isNonNegativeInteger(raw)) { setActionError('在庫数は0以上の整数で入力してください'); return; }
     if (!window.confirm('この区画の在庫数を修正しますか？')) return;
+    const expectedBeforeQuantity = correctionBaselines[compartmentId] ?? currentStock;
     setActionError(null);
-    try { await mutations.correction.mutateAsync({ compartmentId, desiredQuantity: desired }); } catch (error) { setActionError(errorText(error)); }
+    try {
+      await mutations.correction.mutateAsync({ compartmentId, desiredQuantity: desired, expectedBeforeQuantity });
+      clearCorrectionBaseline(compartmentId);
+      setCorrections((current) => {
+        if (!(compartmentId in current)) return current;
+        const next = { ...current };
+        delete next[compartmentId];
+        return next;
+      });
+    } catch (error) {
+      setActionError(errorText(error));
+      if (isConflictError(error)) {
+        clearCorrectionBaseline(compartmentId);
+      }
+    }
   };
 
   const submitMove = async (compartmentId: string) => {
@@ -563,7 +598,7 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
                     </dl>
                   </div>
               <div className="mt-3 flex flex-wrap items-end gap-3">
-                <div className="flex items-end gap-2"><label className="flex w-28 flex-col gap-1 text-sm">修正後在庫<input className={`${inputClass} w-full`} type="number" min={0} value={corrections[compartment.id] ?? ''} onChange={(event) => setCorrections((current) => ({ ...current, [compartment.id]: event.target.value }))} /></label><button type="button" className={`${actionButtonClass(isNonNegativeInteger(corrections[compartment.id]), mutations.correction.isPending).replace('px-4', 'px-2')} whitespace-nowrap`} disabled={mutations.correction.isPending || !isNonNegativeInteger(corrections[compartment.id])} onClick={() => void submitCorrection(compartment.id)}>{mutations.correction.isPending ? '修正中…' : '修正'}</button></div>
+                <div className="flex items-end gap-2"><label className="flex w-28 flex-col gap-1 text-sm">修正後在庫<input className={`${inputClass} w-full`} type="number" min={0} value={corrections[compartment.id] ?? ''} onChange={(event) => updateCorrectionInput(compartment.id, event.target.value, compartment.stockQuantity)} /></label><button type="button" className={`${actionButtonClass(isNonNegativeInteger(corrections[compartment.id]), mutations.correction.isPending).replace('px-4', 'px-2')} whitespace-nowrap`} disabled={mutations.correction.isPending || !isNonNegativeInteger(corrections[compartment.id])} onClick={() => void submitCorrection(compartment.id, compartment.stockQuantity)}>{mutations.correction.isPending ? '修正中…' : '修正'}</button></div>
                 <div className="flex items-end gap-2"><label className="flex w-64 flex-col gap-1 text-sm">移動先<select className={selectClass} value={moveDrawers[compartment.id] ?? ''} onChange={(event) => setMoveDrawers((current) => ({ ...current, [compartment.id]: event.target.value }))}><option value="">移動先</option>{allDrawers.filter((drawer) => drawer.area === compartment.area).map((drawer) => <option key={drawer.id} value={drawer.id}>棚{drawer.shelf.shelfNumber} / 引出し{drawer.drawerNumber}</option>)}</select></label><button type="button" className={`${actionButtonClass(Boolean(moveDrawers[compartment.id]), mutations.move.isPending).replace('px-4', 'px-2')} whitespace-nowrap`} disabled={mutations.move.isPending || !moveDrawers[compartment.id]} onClick={() => void submitMove(compartment.id)}>{mutations.move.isPending ? '移動中…' : '移動'}</button></div>
                 <div className="flex items-end gap-2"><label className="flex w-full max-w-xs flex-col gap-1 text-sm">交換後アイテムNFC UID<input className={`${inputClass} w-full`} value={replacementUids[compartment.id] ?? ''} onChange={(event) => setReplacementUids((current) => ({ ...current, [compartment.id]: event.target.value }))} /></label><button type="button" className={`${actionButtonClass(Boolean(replacementUids[compartment.id]?.trim()), mutations.replaceTag.isPending).replace('px-4', 'px-2')} whitespace-nowrap`} disabled={mutations.replaceTag.isPending || !(replacementUids[compartment.id] ?? '').trim()} onClick={() => void submitReplacement(compartment.id)}>{mutations.replaceTag.isPending ? '交換中…' : '交換'}</button></div>
               </div>

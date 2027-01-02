@@ -116,12 +116,12 @@ describe('replacement tag usage', () => {
       inventoryCompartment: { findUnique: vi.fn().mockResolvedValue({ id: 'target', drawer: { shelf: { plant: 'mishima' } }, inventoryItemId: 'item', stockQuantity: 3, itemTag: { id: 'old', uid: 'old-uid' } }) },
       employee: { findFirst: vi.fn() }, item: { findFirst: vi.fn() }, measuringInstrumentTag: { findFirst: vi.fn() }, riggingGearTag: { findFirst: vi.fn() },
       machineNfcTag: { findUnique: vi.fn() },
-      inventoryNfcTag: { findUnique: vi.fn().mockResolvedValue(null), update: vi.fn(), create: vi.fn().mockResolvedValue({ uid: 'new-uid' }) },
+      inventoryNfcTag: { findUnique: vi.fn().mockResolvedValue(null), updateMany: vi.fn().mockResolvedValue({ count: 1 }), update: vi.fn(), create: vi.fn().mockResolvedValue({ uid: 'new-uid' }) },
       inventoryTransaction: { create: vi.fn() },
     };
     const service = new ItemInventoryService({ $transaction: (work: any) => work(tx) } as never);
     await service.replaceItemTag('target', 'new-uid', {});
-    expect(tx.inventoryNfcTag.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 'old' }, data: { compartmentId: null } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledExactlyOnceWith({ where: { id: 'old', compartmentId: 'target' }, data: { compartmentId: null } });
     expect(tx.inventoryTransaction.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ details: { previousUid: 'old-uid', uid: 'new-uid' } }) }));
   });
 });

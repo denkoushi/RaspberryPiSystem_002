@@ -50,12 +50,14 @@ const DETAIL_LABEL = Object.fromEntries(TOOL_BOARD_COLUMNS.map((column) => [colu
 const provisionalTag = 'shrink-0 rounded-[5px] bg-inv-amber/[0.12] px-1.5 text-[10.5px] font-bold tracking-[0.08em] text-inv-amber';
 const iconSm = `${invButtonSm} w-11 px-0`;
 
-function stepQuantity(button: HTMLButtonElement, name: string, delta: number) {
+function stepQuantity(button: HTMLButtonElement, name: string, delta: number): boolean {
   const input = button.form?.elements.namedItem(name) as HTMLInputElement | null;
-  if (!input || (input.value === '' && delta < 0)) return;
+  if (!input || (input.value === '' && delta < 0)) return false;
+  const before = input.value;
   const min = Number(input.min);
   const max = Number(input.max);
   input.value = String(input.value === '' ? min : Math.min(max, Math.max(min, Number(input.value) + delta)));
+  return input.value !== before;
 }
 const quantityField = `${invField} h-11 w-24 shrink-0 px-2 text-center font-bold tabular-nums [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none`;
 const stepButton = `${invButton} w-11 !px-0 !text-[22px]`;
@@ -135,6 +137,10 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
   scanModeRef.current = scanMode;
   // Bumped on every open; a tag lookup that started before a manual pick must not replace it.
   const openCountRef = useRef(0);
+  const restockKeysRef = useRef<Map<string, { quantity: number; key: string }>>(new Map());
+  const clearRestockKey = (compartmentId: string) => {
+    restockKeysRef.current.delete(compartmentId);
+  };
   const read = useArmedNfcRead(scanMode !== null && !scanPending);
   const handledRef = useRef<NfcEvent | null>(null);
   const pending = scanPending || mutations.setItemUnit.isPending || mutations.move.isPending || mutations.bindCompartment.isPending || mutations.deleteItemPhoto.isPending
@@ -207,6 +213,7 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
 
   const open = (id: string | null) => {
     openCountRef.current += 1;
+    if (id !== itemId) restockKeysRef.current.clear();
     setItemId(id);
     setPhotoIndex(0);
     setSwapped(null);
@@ -487,12 +494,21 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
                       const form = event.currentTarget;
                       const input = form.elements.namedItem('quantity') as HTMLInputElement;
                       const quantity = Number(input.value);
-                      void run(async () => { await mutations.restock.mutateAsync({ id: compartment.id, quantity, idempotencyKey: crypto.randomUUID() }); form.reset(); }, '補充しました', { kind: 'none' }, compartment.id);
+                      const pendingKey = restockKeysRef.current.get(compartment.id);
+                      const idempotencyKey = pendingKey && pendingKey.quantity === quantity
+                        ? pendingKey.key
+                        : crypto.randomUUID();
+                      restockKeysRef.current.set(compartment.id, { quantity, key: idempotencyKey });
+                      void run(async () => {
+                        await mutations.restock.mutateAsync({ id: compartment.id, quantity, idempotencyKey });
+                        if (restockKeysRef.current.get(compartment.id)?.key === idempotencyKey) restockKeysRef.current.delete(compartment.id);
+                        form.reset();
+                      }, '補充しました', { kind: 'none' }, compartment.id);
                     }}>
                       <label htmlFor={`restock-${compartment.id}`} className="whitespace-nowrap text-[15px] font-bold text-inv-muted">補充</label>
-                      <button type="button" aria-label="1減らす" className={stepButton} disabled={pending} onClick={event => stepQuantity(event.currentTarget, 'quantity', -1)}>−</button>
-                      <input id={`restock-${compartment.id}`} name="quantity" type="number" inputMode="numeric" min="1" max="999999" step="1" required className={quantityField} />
-                      <button type="button" aria-label="1増やす" className={stepButton} disabled={pending} onClick={event => stepQuantity(event.currentTarget, 'quantity', 1)}>＋</button>
+                      <button type="button" aria-label="1減らす" className={stepButton} disabled={pending} onClick={event => { if (stepQuantity(event.currentTarget, 'quantity', -1)) clearRestockKey(compartment.id); }}>−</button>
+                      <input id={`restock-${compartment.id}`} name="quantity" type="number" inputMode="numeric" min="1" max="999999" step="1" required className={quantityField} onChange={() => clearRestockKey(compartment.id)} />
+                      <button type="button" aria-label="1増やす" className={stepButton} disabled={pending} onClick={event => { if (stepQuantity(event.currentTarget, 'quantity', 1)) clearRestockKey(compartment.id); }}>＋</button>
                       <span className="shrink-0 text-[15px] text-inv-muted">{unitLabel(item)}</span>
                       <button type="submit" className={`${invButton} !border-inv-green !bg-inv-green/10 !text-inv-green`} disabled={pending}>補充</button>
                     </form>
