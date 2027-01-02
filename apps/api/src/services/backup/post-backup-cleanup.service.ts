@@ -1,5 +1,5 @@
 import { logger } from '../../lib/logger.js';
-import { matchesBackupSource } from './backup-source-match.js';
+import { selectOwnBackups } from './backup-ownership.js';
 import { BackupHistoryService } from './backup-history.service.js';
 import type { BackupConfig } from './backup-config.js';
 import type { BackupKind } from './backup-types.js';
@@ -69,7 +69,13 @@ export async function cleanupBackupsAfterManualExecution(params: {
       ? new Date(now.getTime() - retention.days * 24 * 60 * 60 * 1000)
       : null;
 
-    const targetBackups = backups.filter((b) => matchesBackupSource(b.path, sourceForPrefix, targetKind));
+    const targetBackups = await selectOwnBackups({
+      config,
+      targetKind,
+      targetSource,
+      sourceName: sourceForPrefix,
+      backups,
+    });
 
     // 最大バックアップ数を超える場合は古いものから削除（保持期間に関係なく）
     if (retention.maxBackups && targetBackups.length > retention.maxBackups) {

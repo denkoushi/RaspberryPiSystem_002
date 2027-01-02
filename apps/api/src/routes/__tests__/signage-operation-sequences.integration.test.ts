@@ -15,12 +15,10 @@ import { promises as fs } from 'node:fs';
 import fastifyMultipart from '@fastify/multipart';
 import Fastify from 'fastify';
 
-import { defineOperationSequences, pick, countKnown, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
+import { defineOperationSequences, pick, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
 import { signageSwitchSchema } from '../../services/signage/signage-switch.service.js';
 
 const EMERGENCY_TWICE = '緊急表示の設定を同時に送ると、有効な緊急表示が2件残る';
-const CSV_ENABLED = 'CSVダッシュボードの画面の保存で、有効・無効の切り替えが保存されない';
-const CSV_DEFAULTS = 'CSVダッシュボードの画面の保存で、送っていない取り込み方式・重複判定の列・表示形式が既定値に戻る';
 
 type SwitchSeconds = ReturnType<typeof signageSwitchSchema.parse>['displaySeconds'];
 type EntityName = 'pdf' | 'capture' | 'visualization' | 'csv';
@@ -257,18 +255,8 @@ const ENTITIES: Record<EntityName, Entity> = {
         ...(row.data.templateConfig.rowsPerPage ? { templateType: 'TABLE', templateConfig: table(v[3]) } : {}),
       };
       const body = { ...shown, dateColumnName: null, gmailSubjectPattern: null, enabled: (v[4] ?? 0) % 2 === 0, columnDefinitions: columns };
-      // 本体の今の動き: enabled は捨てられ、送っていない欄は作成時の既定値になる（下の put が数える）。
-      return { body, data: { ...shown, ingestMode: 'APPEND', dedupKeyColumns: [], templateType: 'TABLE' } };
-    },
-    put: async (world, terminal, row, body) => {
-      const before = await world.db.csvDashboard.findUnique({ where: { id: row.id } });
-      const out = await world.send(terminal, 'PUT', `/csv-dashboards/${row.id}`, body);
-      const after = await world.db.csvDashboard.findUnique({ where: { id: row.id } });
-      if (out.status === 200 && before && after) {
-        if (after.enabled !== body.enabled) countKnown(CSV_ENABLED);
-        if (after.ingestMode !== before.ingestMode || after.dedupKeyColumns.join() !== before.dedupKeyColumns.join() || after.templateType !== before.templateType) countKnown(CSV_DEFAULTS);
-      }
-      return out;
+      // 画面が送らない取り込み方式・重複判定の列・表示形式は、保存前の値のまま。
+      return { body, data: { ...shown, enabled: body.enabled } };
     },
   },
 };
@@ -542,9 +530,8 @@ defineOperationSequences<Model, SignageWorld>({
       maybe: [EMERGENCY_TWICE],
     },
     {
-      name: '画面と同じ保存で、無効化と重複除去の設定が失われる',
+      name: '画面と同じ保存で、無効化が保存され、重複除去とカード表示の設定は残る',
       steps: [['create', [0, CSV, 1, 1]], ['update', [0, CSV, 0, 1, 0, 0, 1]]],
-      known: [CSV_ENABLED, CSV_DEFAULTS],
     },
   ],
 });

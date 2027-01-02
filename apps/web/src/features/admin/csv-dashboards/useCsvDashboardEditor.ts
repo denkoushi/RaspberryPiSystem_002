@@ -28,9 +28,10 @@ import {
 
 export function useCsvDashboardEditor() {
   const queryClient = useQueryClient();
+  // 無効にした物も一覧に出す（出さないと画面から有効へ戻せない）。
   const dashboardsQuery = useQuery({
-    queryKey: csvVisualizationQueryKeys.csvDashboards({ enabled: true }),
-    queryFn: () => getCsvDashboards({ enabled: true }),
+    queryKey: csvVisualizationQueryKeys.csvDashboards(),
+    queryFn: () => getCsvDashboards(),
   });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);

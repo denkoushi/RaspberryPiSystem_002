@@ -17,7 +17,6 @@ import { expect, vi } from 'vitest';
 
 import { countKnown, defineOperationSequences, pick, type Kind, type Op, type Out, type World } from './operation-sequence-harness.js';
 
-const SAME_NAME = '同じ名前のファイルを2つ対象にすると、片方の世代整理でもう片方の控えが消される';
 const STALE_INDEX = 'ほかの端末が対象を消した後、古い一覧のまま削除すると、違う対象が消える';
 const LOST_ADD = '対象の追加を2件同時に保存すると、片方が消える（または保存に失敗する）';
 const BROKEN_FILE = '設定を同時に保存すると設定ファイルが壊れ、対象が丸ごと無いものとして読まれることがある';
@@ -48,7 +47,6 @@ type Model = {
   counter: number;
 };
 
-const basename = (spec: number) => (spec < 4 ? path.basename(FILES[spec]!) : spec === 4 ? 'employees' : 'items');
 const kindOf = (spec: number) => (spec < 4 ? 'file' : 'csv');
 
 async function openWorld() {
@@ -239,7 +237,7 @@ const targetBody = (world: W, spec: number, keep: number | null, schedule: strin
   ...(schedule ? { schedule } : {}),
 });
 
-/** 実行の結果を模型へ写す。世代整理は「その対象の控えだけ」が正しく、ファイル名だけで消していたら数える。 */
+/** 実行の結果を模型へ写す。世代整理はその対象の控えだけを消す。 */
 const executed = async (world: W, model: Model, out: Out, spec: number, internal: boolean) => {
   const kind = kindOf(spec);
   if (spec === MISSING_FILE) {
@@ -257,20 +255,9 @@ const executed = async (world: W, model: Model, out: Out, spec: number, internal
   // 同じ対象が2件ある時、内部からの実行は有効な方、手の実行は先頭の設定を使う。
   const keep = model.targets.find((t) => t.spec === spec && (!internal || t.enabled))?.keep;
   if (!keep) return;
-  const trim = (same: (b: Backup) => boolean) => {
-    const mine = model.backups.filter(same);
-    const drop = new Set(mine.slice(0, Math.max(0, mine.length - keep)));
-    return model.backups.filter((b) => !drop.has(b));
-  };
-  const own = trim((b) => b.spec === spec);
-  const byName = trim((b) => kindOf(b.spec) === kind && basename(b.spec) === basename(spec));
-  const files = await world.files();
-  const matches = (list: Backup[]) => list.map((b) => b.path).sort().join() === files.join();
-  let kept = own;
-  if (!matches(own) && matches(byName)) {
-    countKnown(SAME_NAME);
-    kept = byName;
-  }
+  const mine = model.backups.filter((b) => b.spec === spec);
+  const drop = new Set(mine.slice(0, Math.max(0, mine.length - keep)));
+  const kept = model.backups.filter((b) => !drop.has(b));
   model.gone.push(...model.backups.filter((b) => !kept.includes(b)).map((b) => b.path));
   model.backups = kept;
 };
@@ -691,7 +678,6 @@ defineOperationSequences<Model, W>({
         ['run', [0, 1]],
         ['run', [0, 0]],
       ],
-      known: [SAME_NAME],
     },
     {
       name: '古い一覧からの削除',

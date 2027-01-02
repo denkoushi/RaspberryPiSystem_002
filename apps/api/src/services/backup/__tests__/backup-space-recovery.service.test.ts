@@ -10,10 +10,13 @@ const { markHistoryAsDeletedByPathMock } = vi.hoisted(() => ({
 vi.mock('../backup-history.service.js', () => ({
   BackupHistoryService: vi.fn().mockImplementation(function () {
     return {
-      markHistoryAsDeletedByPath: markHistoryAsDeletedByPathMock
+      markHistoryAsDeletedByPath: markHistoryAsDeletedByPathMock,
+      listBackupPathOwners: vi.fn().mockResolvedValue([])
     };
   })
 }));
+
+const config = { targets: [] } as any;
 
 describe('backup-space-recovery.service', () => {
   beforeEach(() => {
@@ -29,6 +32,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: {} as any,
       errorMessage: 'network timeout'
     });
@@ -54,6 +59,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: target as any,
       backupOptions: { label: 'test' },
       errorMessage: 'insufficient_space'
@@ -84,6 +91,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: target as any,
       errorMessage: 'insufficient_space'
     });
@@ -108,6 +117,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: { info: { type: 'csv', source: 'employees' } } as any,
       errorMessage: 'insufficient_space'
     });
@@ -130,6 +141,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: { info: { type: 'csv', source: 'employees' } } as any,
       errorMessage: 'insufficient_space'
     });
@@ -155,6 +168,8 @@ describe('backup-space-recovery.service', () => {
 
     const result = await recoverAndRetryBackupOnInsufficientSpace({
       backupService,
+      config,
+      targetSource: 'borrow_return',
       target: target as any,
       errorMessage: 'insufficient_space'
     });
