@@ -16,8 +16,8 @@
   },
   "summary": {
     "documentCount": 887,
-    "totalLines": 205707,
-    "totalBytes": 18119870,
+    "totalLines": 205705,
+    "totalBytes": 18127822,
     "withFrontmatter": 383,
     "withStatus": 180,
     "sourceOfTruthDeclared": 118,
@@ -25,7 +25,7 @@
     "questionMarkCorruptionDocuments": 2,
     "replacementCharacterDocuments": 1,
     "longLineDocuments": 54,
-    "localLinkCount": 6141,
+    "localLinkCount": 6142,
     "brokenLocalLinkCount": 60,
     "documentsOver1000Lines": 29,
     "documentsOver3000Lines": 6,
@@ -412,8 +412,8 @@
     },
     {
       "path": ".cursor/rules/10-quality-ci-and-tests.mdc",
-      "lineCount": 135,
-      "byteSize": 16156,
+      "lineCount": 136,
+      "byteSize": 16582,
       "hasFrontmatter": true,
       "title": "品質: 上限のある検証",
       "status": null,
@@ -422,6 +422,11 @@
         {
           "href": "../../docs/guides/deployment.md#反映の直前の検証場",
           "targetPath": "docs/guides/deployment.md",
+          "exists": true
+        },
+        {
+          "href": "../../docs/guides/operation-sequence-check.md",
+          "targetPath": "docs/guides/operation-sequence-check.md",
           "exists": true
         },
         {
@@ -22294,18 +22299,13 @@
     },
     {
       "path": "docs/guides/deployment.md",
-      "lineCount": 403,
-      "byteSize": 56973,
+      "lineCount": 385,
+      "byteSize": 55258,
       "hasFrontmatter": true,
       "title": "標準デプロイ手順",
       "status": "active",
       "source_of_truth": null,
       "localLinks": [
-        {
-          "href": "operation-sequence-check.md#反映の直前の点検gate",
-          "targetPath": "docs/guides/operation-sequence-check.md",
-          "exists": true
-        },
         {
           "href": "pc-verification-site.md",
           "targetPath": "docs/guides/pc-verification-site.md",
@@ -22342,7 +22342,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 269,
+      "inboundCount": 268,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -22636,7 +22636,7 @@
     {
       "path": "docs/guides/feature-check-status.md",
       "lineCount": 49,
-      "byteSize": 2207,
+      "byteSize": 2205,
       "hasFrontmatter": false,
       "title": "全機能の点検状況",
       "status": null,
@@ -23357,10 +23357,10 @@
     },
     {
       "path": "docs/guides/operation-sequence-check.md",
-      "lineCount": 103,
-      "byteSize": 28280,
+      "lineCount": 113,
+      "byteSize": 35894,
       "hasFrontmatter": false,
-      "title": "操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働)",
+      "title": "操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり・タグ管理・加工機・設備稼働・生産スケジュール・納期管理・負荷調整・進捗一覧・配膳の場所・要領書・サイネージ・ポータル/端末管理)",
       "status": null,
       "source_of_truth": null,
       "localLinks": [
@@ -23375,8 +23375,12 @@
       "replacementCharacterCount": 0,
       "longLines": [
         {
-          "line": 34,
-          "length": 1001
+          "line": 42,
+          "length": 1344
+        },
+        {
+          "line": 97,
+          "length": 1051
         }
       ],
       "referencesExecPlan": false
@@ -23384,7 +23388,7 @@
     {
       "path": "docs/guides/operator-handbook.md",
       "lineCount": 156,
-      "byteSize": 24085,
+      "byteSize": 24109,
       "hasFrontmatter": true,
       "title": "運用の決まり集(マージ・デプロイ・端末の落とし穴・見張り)",
       "status": null,
@@ -23459,9 +23463,14 @@
           "href": "../runbooks/nightly-security-review.md",
           "targetPath": "docs/runbooks/nightly-security-review.md",
           "exists": true
+        },
+        {
+          "href": "../runbooks/pc-merge-gate.md",
+          "targetPath": "docs/runbooks/pc-merge-gate.md",
+          "exists": true
         }
       ],
-      "inboundCount": 1,
+      "inboundCount": 2,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],
@@ -36073,8 +36082,8 @@
     },
     {
       "path": "docs/plans/all-feature-check-execplan.md",
-      "lineCount": 120,
-      "byteSize": 11703,
+      "lineCount": 121,
+      "byteSize": 12071,
       "hasFrontmatter": false,
       "title": "全機能総点検の仕組み(ExecPlan)",
       "status": null,
@@ -40075,7 +40084,7 @@
     {
       "path": "docs/plans/mac-less-release-approval-execplan.md",
       "lineCount": 360,
-      "byteSize": 35604,
+      "byteSize": 35623,
       "hasFrontmatter": false,
       "title": "Mac を閉じたまま、画面の承認で本番へ反映できるようにする",
       "status": null,
@@ -44620,16 +44629,16 @@
     },
     {
       "path": "docs/runbooks/pc-merge-gate.md",
-      "lineCount": 80,
-      "byteSize": 8632,
+      "lineCount": 84,
+      "byteSize": 9850,
       "hasFrontmatter": false,
       "title": "自宅の PC からアプリの PR をマージする道具",
       "status": null,
       "source_of_truth": null,
       "localLinks": [
         {
-          "href": "../guides/deployment.md",
-          "targetPath": "docs/guides/deployment.md",
+          "href": "../guides/operator-handbook.md",
+          "targetPath": "docs/guides/operator-handbook.md",
           "exists": true
         },
         {
@@ -44648,7 +44657,7 @@
           "exists": true
         }
       ],
-      "inboundCount": 2,
+      "inboundCount": 3,
       "hasQuestionMarkCorruption": false,
       "replacementCharacterCount": 0,
       "longLines": [],

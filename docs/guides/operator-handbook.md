@@ -55,12 +55,12 @@ update-frequency: medium
 
 ### 同時に動く作業の間で、マージを重ねない
 
-- 決まり: 複数の会話・担当が並行して作業する。マージの前に、Pi5 で反映が動いていないか、main に反映待ちの変更が無いかを確かめる。反映が動いている間は、どの PR も(文書だけでも)マージしない。マージは1件ずつ、前のマージの main CI が終わってから次へ。
+- 決まり: 複数の会話・担当が並行して作業する。マージの前に、Pi5 で反映が動いていないか、印が付いていないかを確かめる。反映の準備中と反映中は、どの PR も(文書だけでも)マージしない。アプリの PR は、反映を始める会話がまとめて続けてマージし、全部の main CI の合格を待って1回で反映する([PC のマージの手順](../runbooks/pc-merge-gate.md)、2027-01-02 のユーザーの決定)。
 - 決まり: 動いている反映の確認は、Pi5 で `systemctl list-units --no-legend --state=activating,running "raspi-standard-release-*"`。反映の終わりは `SubState` が `running` / `start` を離れたことで見る。成功後も `active (exited)` が残るので、`is-active` では判定できない。接続の方法は [mac-ssh-access.md](./mac-ssh-access.md)。
-- 決まり: 担当が複数いて調整役(進捗の追跡役)がいるときは、マージと Pi5 への反映は調整役だけが行う。担当は PR 番号、head SHA、DB を変えるときは移行の注意を渡して待つ。
+- 決まり: 担当が複数いて調整役(進捗の追跡役)がいるときは、マージと Pi5 への反映は調整役だけが行う(PC の会話では、反映を始める会話が行う)。担当は PR 番号、head SHA、DB を変えるときは移行の注意を渡して待つ。
 - 決まり: torque-agent のソース(`Dockerfile.torque-agent` など)を変える PR の直後に、別の PR を続けてマージしない。その main CI が最後まで終わり、別の「採用 PR」が入るまで待つ。
 - 決まり: main で動く確認用の workflow は CI、CodeQL、Secret scan、Torque Release Composition の4つ。待つ処理は、この4つに絞って数える(Dependabot の実行が同じコミットに付くと、いつまでも終わらない)。
-- 理由: 反映は開始の数秒後に `origin/main` を取り直し、計画した SHA と違えば止まる(KB-409)。main CI は同じ組みで待ち1件しか持たないので、続けてマージすると前のコミットの CI が取り消され、成果物が公開されないまま残る。
+- 理由: 反映は開始の数秒後に `origin/main` を取り直し、計画した SHA と違えば止まる(KB-409)。
 - 補足: CI を手で起動した(`workflow_dispatch`)実行は、反映に使える release set を作らない(Pi4/Pi3 の成果物の公開と release-set は push のときだけ動く)。
 
 ### リポジトリの作業フォルダは、メインの checkout から作る
