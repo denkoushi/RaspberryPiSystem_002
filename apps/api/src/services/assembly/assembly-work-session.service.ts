@@ -161,18 +161,20 @@ function nextAreaFirstBolt(template: AssemblyTemplateDetailRow, currentAreaId: s
   return firstBolt ? { areaId: nextArea.id, boltId: firstBolt.id } : null;
 }
 
-function hasAcceptedOkForBolt(session: AssemblyWorkSessionDetail, boltId: string): boolean {
-  return acceptedOkRecords(session).some((record) => record.templateBoltId === boltId);
+function acceptedOkBoltIds(session: AssemblyWorkSessionDetail): Set<string> {
+  return new Set(acceptedOkRecords(session).map((record) => record.templateBoltId));
 }
 
 function areaIsComplete(session: AssemblyWorkSessionDetail, areaId: string): boolean {
   const area = session.template.areas.find((candidate) => candidate.id === areaId);
   if (!area) return false;
-  return sortedBoltsForArea(area).every((bolt) => hasAcceptedOkForBolt(session, bolt.id));
+  const okBoltIds = acceptedOkBoltIds(session);
+  return sortedBoltsForArea(area).every((bolt) => okBoltIds.has(bolt.id));
 }
 
 function allBoltsComplete(session: AssemblyWorkSessionDetail): boolean {
-  return flattenBolts(session.template).every(({ bolt }) => hasAcceptedOkForBolt(session, bolt.id));
+  const okBoltIds = acceptedOkBoltIds(session);
+  return flattenBolts(session.template).every(({ bolt }) => okBoltIds.has(bolt.id));
 }
 
 function nextAttempt(session: AssemblyWorkSessionDetail, boltId: string): number {

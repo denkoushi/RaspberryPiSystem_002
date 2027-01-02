@@ -13,7 +13,7 @@ function setup() {
   const state = {
     id: 'session', status: 'IN_PROGRESS', currentAreaId: 'area', currentBoltId: 'a',
     template: { traceabilityMode: 'LEGACY', areas: [{ id: 'area', sortOrder: 0, bolts }] },
-    torqueRecords: [] as RecordRow[]
+    torqueRecords: [] as RecordRow[], restartLogs: [] as { areaId: string; createdAt: Date }[]
   };
   const tx = {
     assemblyTorqueRecord: { create: async ({ data }: { data: RecordRow }) => { state.torqueRecords.push(data); } },

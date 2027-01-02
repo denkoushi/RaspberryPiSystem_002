@@ -217,7 +217,7 @@ function expectSessionShape(dto: any, s: Session) {
     status: s.status.toLowerCase(),
     area: s.area < 0 ? null : s.unit.lot.template.areas[s.area]!.id, bolt: s.bolt, operator: s.person.name,
     records: s.records.map((r, i) => [r.boltId, r.judgement.toLowerCase(), r.judgement === 'OK', r.value, needsAreaRestart(s, i), superseded(s, r)]),
-    areaOk: s.unit.lot.template.areas.map((a) => counted(s).filter((r) => r.judgement === 'OK' && a.bolts.some((b) => b.id === r.boltId)).length),
+    areaOk: s.unit.lot.template.areas.map((a) => a.bolts.filter((b) => okBolts(s).has(b.id)).length),
     restarts: s.restarts.length, approved: s.approval !== null,
     checks: s.unit.lot.template.check ? [Boolean(s.check?.checked)] : []
   });

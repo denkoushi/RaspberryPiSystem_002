@@ -310,7 +310,8 @@ function buildAreaTorqueSummaries(session: AssemblyWorkSessionDetail) {
     .map((area) => {
       const boltIds = new Set(area.bolts.map((bolt) => bolt.id));
       const records = session.torqueRecords.filter((record) => boltIds.has(record.templateBoltId));
-      const acceptedOkCount = okRecords.filter((record) => boltIds.has(record.templateBoltId)).length;
+      // 締め直した箇所は記録が2件になる(完了後はやり直し前の分も読む)ので、箇所で数える。
+      const acceptedOkCount = new Set(okRecords.map((record) => record.templateBoltId).filter((id) => boltIds.has(id))).size;
       const ngCount = records.filter((record) => record.judgement === 'NG').length;
       const ignoredCount = records.filter((record) => record.judgement === 'IGNORED').length;
       return {

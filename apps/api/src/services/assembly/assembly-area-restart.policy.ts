@@ -10,9 +10,13 @@ type Session = {
 
 type TorqueRecord = { templateBoltId: string; createdAt: Date };
 
-/** 記録順は、作業をロックした中で付く createdAt どうしで比べる(recordedAt はロック待ちの前の時刻)。 */
+/**
+ * 記録順は createdAt で比べる(recordedAt はロック待ちの前の時刻)。createdAt は Prisma が INSERT を送る時に付けるので、
+ * 作業をロックした順になる。SQL で直接入れて DB の既定値(トランザクション開始時刻)にすると順が崩れる。
+ * 同じミリ秒はやり直し前とみなす(締め直しを求める側)。
+ */
 export function isSupersededByAreaRestart(session: Session, record: TorqueRecord): boolean {
-  if (session.status === 'COMPLETED') return false;
+  if (session.status === 'COMPLETED' || session.restartLogs.length === 0) return false;
   const area = session.template.areas.find((candidate) => candidate.bolts.some((bolt) => bolt.id === record.templateBoltId));
   return session.restartLogs.some((log) => log.areaId === area?.id && log.createdAt.getTime() >= record.createdAt.getTime());
 }
