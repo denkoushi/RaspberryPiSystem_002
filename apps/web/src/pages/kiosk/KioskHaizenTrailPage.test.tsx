@@ -59,6 +59,18 @@ describe('KioskHaizenTrailPage', () => {
     expect(screen.getByText('照合不一致')).toBeInTheDocument();
   });
 
+  it('shows the loading label only while a lookup is running', async () => {
+    let fail!: (error: Error) => void;
+    get.mockReturnValue(new Promise((_, reject) => { fail = reject; }));
+    mount('000000001');
+    expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '2' }));
+    expect(screen.getAllByText('読込中…')).toHaveLength(2);
+    fail(new Error('offline'));
+    await screen.findByRole('alert');
+    expect(screen.queryByText('読込中…')).not.toBeInTheDocument();
+  });
+
   it('recovers from a failed lookup when the order changes', async () => {
     get.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ data: { trail: null } });
     mount('0000000012');

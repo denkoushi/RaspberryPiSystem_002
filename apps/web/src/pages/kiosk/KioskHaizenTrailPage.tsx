@@ -39,7 +39,7 @@ export function KioskHaizenTrailPage() {
         <button type="button" aria-label="1字消す" className={`${invButton} w-14 px-0 text-lg`} onClick={() => setText(text.slice(0, -1))}>⌫</button>
         <button type="button" aria-label="全部消す" className={`${invButton} w-14 px-0 text-lg`} onClick={() => setText('')}>C</button>
       </div>
-      <span className="w-[76px] shrink-0 text-[13px] tabular-nums text-inv-faint">{records.dataUpdatedAt ? `${formatHaizenClock(records.dataUpdatedAt)} 更新` : '読込中…'}</span>
+      <span className="w-[76px] shrink-0 text-[13px] tabular-nums text-inv-faint">{records.dataUpdatedAt ? `${formatHaizenClock(records.dataUpdatedAt)} 更新` : records.isFetching ? '読込中…' : ''}</span>
     </div>
     {isManufacturingOrderNo(text) && (records.isError ? <p role="alert" className="py-12 text-center text-inv-muted">足取りを取得できません</p> : records.isPending ? <p className="py-12 text-center text-inv-muted">読込中…</p> : !trail ? <p className="py-12 text-center text-inv-muted">一致する品物はありません</p> : <div className="grid min-h-0 flex-1 items-start gap-5 overflow-y-auto lg:grid-cols-[minmax(0,4fr)_minmax(0,7fr)]">
       <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-0">
