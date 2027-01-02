@@ -10,6 +10,7 @@ import { findProductionSchedulePlacementSnapshot } from '../production-schedule/
 import { findPurchaseOrderLookupRows } from '../purchase-order-lookup/purchase-order-lookup-query.service.js';
 import { invalidateMobileDataVersions } from './mobile-local-data.service.js';
 import { normalizeSlipToken } from './mobile-placement-slip-match.js';
+import { lockOrderPlacementOrder } from './order-placement-branch.service.js';
 
 type PartShelfUsage = { shelfCodeRaw: string; count: number; lastPlacedAt: Date };
 
@@ -24,6 +25,7 @@ export async function listPartShelfHistory() {
              ROW_NUMBER() OVER registration AS seq,
              MAX(e."placedAt") OVER registration AS latest
       FROM "OrderPlacementEvent" e
+      WHERE e.is_stale IS NOT TRUE
       WINDOW registration AS (
         PARTITION BY e.slip_kind, e."manufacturingOrderBarcodeRaw", e."branchNo"
         ORDER BY e."createdAt", e."actionType" = 'MOVE_BRANCH', e.id
@@ -70,6 +72,37 @@ export type RegisterOrderPlacementInput = {
   branchNo?: number;
 };
 
+const oppositeBranchFilter = (branchNo: number) => (branchNo === 0 ? { gt: 0 } : 0);
+
+async function hasNewerTombstone(
+  tx: Prisma.TransactionClient,
+  manufacturingOrderBarcodeRaw: string,
+  branchNo: number,
+  compareAt: Date
+): Promise<boolean> {
+  const tombstones = await tx.orderPlacementBranchTombstone.findMany({
+    where: {
+      manufacturingOrderBarcodeRaw,
+      OR: [{ branchNo }, { branchNo: oppositeBranchFilter(branchNo) }]
+    }
+  });
+  return tombstones.some((t) => compareAt <= t.deletedAt);
+}
+
+async function findNewestConflictBranch<T extends { lastEventId: string | null; updatedAt: Date }>(
+  db: Prisma.TransactionClient,
+  conflicts: T[]
+): Promise<{ state: T; placedAt: Date } | undefined> {
+  if (conflicts.length === 0) return undefined;
+  const conflictEvents = await Promise.all(conflicts.map(async (state) => ({
+    state,
+    placedAt: state.lastEventId
+      ? (await db.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })).placedAt
+      : state.updatedAt
+  })));
+  return conflictEvents.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())[0];
+}
+
 async function findReplay(clientRecordId: string, db: Prisma.TransactionClient = prisma) {
   const event = await db.orderPlacementEvent.findUnique({ where: { clientRecordId } });
   if (!event) return null;
@@ -79,17 +112,38 @@ async function findReplay(clientRecordId: string, db: Prisma.TransactionClient =
     } }
   });
   // 初回に古い記録と判定された再送は、同じく stale と今の枝を返す（初回の応答を再現する）。
-  const branchFilter = event.branchNo === 0 ? { gt: 0 } : 0;
-  const newerAtFirst = await db.orderPlacementEvent.findFirst({ where: {
-    manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, id: { not: event.id },
-    createdAt: { lt: event.createdAt }, placedAt: { gt: event.placedAt },
-    OR: [{ branchNo: event.branchNo }, { branchNo: branchFilter }]
-  }, orderBy: { placedAt: 'desc' } });
-  const current = newerAtFirst && (state ?? await db.orderPlacementBranchState.findFirst({
-    where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: newerAtFirst.branchNo }
-  }));
-  if (current) {
-    return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+  const branchFilter = oppositeBranchFilter(event.branchNo);
+  if (event.isStale === true) {
+    let current = state;
+    if (!current) {
+      const conflictStates = await db.orderPlacementBranchState.findMany({
+        where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: branchFilter }
+      });
+      const newestConflict = await findNewestConflictBranch(db, conflictStates);
+      current = newestConflict && event.placedAt < newestConflict.placedAt ? newestConflict.state : null;
+    }
+    if (current) {
+      return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+    }
+    return {
+      event,
+      branchState: { id: '', branchNo: event.branchNo, shelfCodeRaw: '' },
+      resolvedRowId: null,
+      action: 'stale' as const
+    };
+  }
+  if (event.isStale === null || event.isStale === undefined) {
+    const newerAtFirst = await db.orderPlacementEvent.findFirst({ where: {
+      manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, id: { not: event.id },
+      createdAt: { lt: event.createdAt }, placedAt: { gt: event.placedAt },
+      OR: [{ branchNo: event.branchNo }, { branchNo: branchFilter }]
+    }, orderBy: { placedAt: 'desc' } });
+    const current = newerAtFirst && (state ?? await db.orderPlacementBranchState.findFirst({
+      where: { manufacturingOrderBarcodeRaw: event.manufacturingOrderBarcodeRaw, branchNo: newerAtFirst.branchNo }
+    }));
+    if (current) {
+      return { event, branchState: current, resolvedRowId: current.csvDashboardRowId, action: 'stale' as const };
+    }
   }
   // 再送までの間に枝が削除されていても、登録済みとして応答しスマホ側の再送を止める。
   const branchState = state ?? { id: '', branchNo: event.branchNo, shelfCodeRaw: event.shelfCodeRaw };
@@ -209,14 +263,19 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
   const initialSnapshot = initialState ? null : await resolveSnapshot();
 
   const now = new Date();
-  const { eventAt: placedAt } = resolveLoanReadAt(input.placedAt ? new Date(input.placedAt) : undefined, now);
+  const parsedInputPlacedAt = input.placedAt ? new Date(input.placedAt) : undefined;
+  const { eventAt: placedAt } = resolveLoanReadAt(parsedInputPlacedAt, now);
+  // 7日より古い未送信が受信時刻に丸められても、削除墓標との比較では元の読み取り時刻を使う。
+  const tombstoneCompareAt = parsedInputPlacedAt && Number.isFinite(parsedInputPlacedAt.getTime()) && parsedInputPlacedAt < placedAt
+    ? parsedInputPlacedAt
+    : placedAt;
 
   const shelfStored = input.shelfCodeRaw.trim();
 
   try {
     const result = await prisma.$transaction(async (tx) => {
       // Serialize stamp exclusivity and numbering for this order, including legacy callers.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`order-placement:${manufacturingOrderStored}`}, 0))`;
+      await lockOrderPlacementOrder(tx, manufacturingOrderStored);
       if (input.clientRecordId) {
         const replay = await findReplay(input.clientRecordId, tx);
         if (replay) return replay;
@@ -225,21 +284,16 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
         where: { manufacturingOrderBarcodeRaw: manufacturingOrderStored }
       });
       const conflicts = states.filter((state) => input.branchNo === 0 ? state.branchNo > 0 : state.branchNo === 0);
-      const conflictEvents = await Promise.all(conflicts.map(async (state) => ({
-        state,
-        placedAt: state.lastEventId
-          ? (await tx.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })).placedAt
-          : state.updatedAt
-      })));
-      const newestConflict = conflictEvents.sort((a, b) => b.placedAt.getTime() - a.placedAt.getTime())[0];
+      const newestConflict = await findNewestConflictBranch(tx, conflicts);
       const staleConflict = newestConflict && placedAt < newestConflict.placedAt;
       if (input.branchNo !== undefined) {
         const state = states.find((item) => item.branchNo === input.branchNo);
         if (state) {
+          const staleTombstone = await hasNewerTombstone(tx, manufacturingOrderStored, state.branchNo, tombstoneCompareAt);
           const lastEvent = state.lastEventId
             ? await tx.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })
             : null;
-          const stale = placedAt < (lastEvent?.placedAt ?? state.updatedAt);
+          const stale = staleTombstone || placedAt < (lastEvent?.placedAt ?? state.updatedAt);
           if (!stale && state.shelfCodeRaw === shelfStored && !input.clientRecordId) {
             const event = lastEvent
               ?? { id: '', clientDeviceId: input.clientDeviceId, shelfCodeRaw: state.shelfCodeRaw,
@@ -254,7 +308,8 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
             shelfCodeRaw: shelfStored, manufacturingOrderBarcodeRaw: manufacturingOrderStored,
             branchNo: state.branchNo, slipKind: state.slipKind,
             csvDashboardRowId: state.csvDashboardRowId,
-            scheduleSnapshot: (state.scheduleSnapshot ?? {}) as Prisma.InputJsonValue, actionType: 'MOVE_BRANCH'
+            scheduleSnapshot: (state.scheduleSnapshot ?? {}) as Prisma.InputJsonValue, actionType: 'MOVE_BRANCH',
+            isStale: stale
           } });
           if (stale) {
             return { event, branchState: state, resolvedRowId: state.csvDashboardRowId, action: 'stale' as const };
@@ -281,6 +336,9 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
         nextBranch = Math.max(maxBranch._max.branchNo ?? 0, maxEventBranch._max.branchNo ?? 0) + 1;
       }
 
+      const staleTombstone = await hasNewerTombstone(tx, manufacturingOrderStored, nextBranch, tombstoneCompareAt);
+      const staleCreate = Boolean(staleConflict || staleTombstone);
+
       const createdEv = await tx.orderPlacementEvent.create({
         data: {
           ...pick,
@@ -293,13 +351,19 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
           csvDashboardRowId,
           scheduleSnapshot: scheduleJson,
           branchNo: nextBranch,
-          actionType: 'CREATE_BRANCH'
+          actionType: 'CREATE_BRANCH',
+          isStale: staleCreate
         }
       });
 
-      if (staleConflict) {
-        return { event: createdEv, branchState: newestConflict.state,
-          resolvedRowId: newestConflict.state.csvDashboardRowId, action: 'stale' as const };
+      if (staleCreate) {
+        const fallbackBranch = staleConflict ? newestConflict.state : { id: '', branchNo: nextBranch, shelfCodeRaw: '' };
+        return {
+          event: createdEv,
+          branchState: fallbackBranch,
+          resolvedRowId: staleConflict ? newestConflict.state.csvDashboardRowId : null,
+          action: 'stale' as const
+        };
       }
       if (conflicts.length > 0) {
         await tx.orderPlacementBranchState.deleteMany({ where: { id: { in: conflicts.map((state) => state.id) } } });

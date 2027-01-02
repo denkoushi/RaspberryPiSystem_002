@@ -87,7 +87,7 @@ type Record_ = {
 type State = { id: string; order: string; branchNo: number; shelf: string; stamp: number; version: number };
 type Event = { cid: string; order: string; branchNo: number; shelf: string; placedAt: number };
 /** 最初に受け付けたときの扱い。 */
-type First = Event & { stale: boolean; newerRemoved: boolean; blocker?: string };
+type First = Event & { stale: boolean; blocker?: string };
 type Row = { id: string; order: string; branchNo: number; shelf: string; version: number; updatedAt: string };
 type Branch = { branchNo: number; shelf: string };
 type Terminal = {
@@ -191,30 +191,25 @@ class Terminals {
         throw new Error(`決まりI[送り直しは今の配置を返す]: ${told} 返事 ${JSON.stringify(answered)}`);
       }
       if (due && (action === 'stale') !== first.stale) {
-        // 既知の不具合2: 消された新しい配置の履歴があると、最初は置けた送信の送り直しが「新しい記録があります」になる。
-        if (!first.stale && first.newerRemoved && action === 'stale') count(stats.known, '2 送り直しが古い扱いになる');
-        else throw new Error(`決まりI[送り直しは最初と同じ扱いを返す]: ${told} 最初は${first.stale ? '古い' : '反映'}`);
+        throw new Error(`決まりI[送り直しは最初と同じ扱いを返す]: ${told} 最初は${first.stale ? '古い' : '反映'}`);
+      }
+      if (!due && first.stale && action !== 'stale') {
+        throw new Error(`決まりI[消された後に古いと返した送り直しも古いと返す]: ${told}`);
       }
       await this.verify(told, '決まりI[送り直しで二重にならず、何も変わらない]');
       return res.status;
     }
 
     const conflicts = state ? [] : this.states.filter((s) => s.order === order && opposite(s.branchNo, branchNo));
-    let stale = state ? placedAt < state.stamp : conflicts.some((s) => placedAt < s.stamp);
+    const staleConflict = !state && conflicts.some((s) => placedAt < s.stamp);
     const newerRemoved = this.removed.filter(related(order, branchNo)).some((s) => placedAt < s.stamp);
-    // 既知の不具合1: 「消す」の後は、消された配置より前に読んだ未送信が届くと、配置が戻る。
-    // あるべき姿は「古い扱いで何も置かない」。実際に戻した場合だけ、数えて実際に合わせる。
-    if (!state && !stale && newerRemoved) {
-      if (action === 'created') count(stats.known, '1 消した後の古い未送信で配置が戻る');
-      else stale = true;
-    }
+    const stale = state ? placedAt < state.stamp : staleConflict || newerRemoved;
     const expectedAction = stale ? 'stale' : !state ? 'created' : state.shelf === shelf ? 'unchanged' : 'moved';
     if (action !== expectedAction) {
       throw new Error(`決まりN[後に読んだ伝票の棚が残る]: ${told} (期待 ${expectedAction})`);
     }
-    // 消された新しい配置があると、サーバーは相手の分配を返さないことがあるので覚えない。
-    const blocker = stale && !newerRemoved ? [...conflicts].sort((a, b) => b.stamp - a.stamp)[0]?.id : undefined;
-    this.events.set(cid, { cid, order, branchNo, shelf, placedAt, stale, newerRemoved, blocker });
+    const blocker = staleConflict ? [...conflicts].sort((a, b) => b.stamp - a.stamp)[0]?.id : undefined;
+    this.events.set(cid, { cid, order, branchNo, shelf, placedAt, stale, blocker });
     stats.saves++;
     if (stale) {
       const current = state ?? this.states.find((s) => s.id === answered.id);
@@ -284,7 +279,13 @@ class Terminals {
       throw new Error(`決まりV[見た後で変わった配置は消さず、無い配置は無いと返す]: ${told} (期待 ${expected})`);
     }
     if (res.status === 200) {
-      this.removed.push(state!);
+      const tombstone = await db.orderPlacementBranchTombstone.findUnique({
+        where: { manufacturingOrderBarcodeRaw_branchNo: { manufacturingOrderBarcodeRaw: state!.order, branchNo: state!.branchNo } }
+      });
+      if (!tombstone) throw new Error(`決まりD[消した時刻の墓標を残す]: ${told}`);
+      const deletedAt = tombstone.deletedAt.getTime();
+      this.clock = Math.max(this.clock, deletedAt);
+      this.removed.push({ ...state!, stamp: deletedAt });
       this.states = this.states.filter((s) => s !== state);
       stats.saves++;
     } else {
@@ -460,18 +461,21 @@ const FIXED: [name: string, steps: Step[], outcomes: string, statuses: number[],
     ['タブレットで消す', [0, 0]], ['タブレットで消す', [0, 0]]], 'ooooo-o', [200, 200, 409, 200]],
   ['無い番号は要確認になり、読み直しても同じ', [['伝票を読む', [0, 6]], ['置く', [0, 0]], ['要確認を読み直す', [0, 0]], ['置く', [0, 0]],
     ['要確認を消す', [0]]], 'o-o-o', [404, 404]],
-  ['既知の不具合1: 消した後に古い未送信が届くと配置が戻る', [['通信を切る・戻す', [0]], ['伝票を読む', [0, 0]], ['置く', [0, 0]],
+  ['消した後に古い未送信が届いても配置が戻らない', [['通信を切る・戻す', [0]], ['伝票を読む', [0, 0]], ['置く', [0, 0]],
     ['伝票を読む', [1, 0]], ['置く', [1, 5]], ['部品検索を開き直す', [1]], ['部品検索で消す', [1, 0]], ['通信を切る・戻す', [0]],
-    ['未送信を送る', [0, 0]]], 'ooooooooo', [200, 200, 200], '1'],
-  ['既知の不具合2: 戻した送信の送り直しは「新しい記録があります」になる', [['通信を切る・戻す', [0]], ['伝票を読む', [0, 0]],
+    ['未送信を送る', [0, 0]]], 'ooooooooo', [200, 200, 200]],
+  ['消した後に古い未送信を送り直しても同じ古い扱いで配置は戻らない', [['通信を切る・戻す', [0]], ['伝票を読む', [0, 0]],
     ['置く', [0, 0]], ['伝票を読む', [1, 0]], ['置く', [1, 5]], ['部品検索を開き直す', [1]], ['部品検索で消す', [1, 0]],
-    ['通信を切る・戻す', [0]], ['未送信を送る', [0, 60]], ['未送信を送る', [0, 0]]], 'oooooooo-o', [200, 200, 200, 200], '12']
+    ['通信を切る・戻す', [0]], ['未送信を送る', [0, 60]], ['未送信を送る', [0, 0]]], 'oooooooo-o', [200, 200, 200, 200]],
+  ['消した後に新しく読んだ伝票は配置できる', [...PLACED, ['部品検索を開き直す', [1]], ['部品検索で消す', [1, 0]],
+    ['伝票を読む', [0, 0]], ['置く', [0, 5]]], 'oooooo', [200, 200, 200]]
 ];
 
 /** 1通りを、配置がない状態から流す。 */
 async function play(run: (terminals: Terminals) => Promise<unknown>) {
   const where = { manufacturingOrderBarcodeRaw: { in: SLIPS.map((s) => s.no) } };
   await db.orderPlacementBranchState.deleteMany({ where });
+  await db.orderPlacementBranchTombstone.deleteMany({ where });
   await db.orderPlacementEvent.deleteMany({ where });
   const terminals = new Terminals();
   stats.runs++;
@@ -531,6 +535,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     if (db && devices.length === 3) {
       const where = { manufacturingOrderBarcodeRaw: { in: SLIPS.map((s) => s.no) } };
       await db.orderPlacementBranchState.deleteMany({ where });
+      await db.orderPlacementBranchTombstone.deleteMany({ where });
       await db.orderPlacementEvent.deleteMany({ where });
       await db.csvDashboardRow.deleteMany({ where: { id: { in: scheduleRowIds } } });
       await db.purchaseOrderLookupRow.deleteMany({ where: { sourceCsvDashboardId: PREFIX } });
