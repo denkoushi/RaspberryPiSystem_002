@@ -206,7 +206,7 @@ class ReleaseClientTest(Base):
             self.assertFalse(held())
         # 今の本番の版が分からなければ、gate も流さない。
         fresh = json.loads(status.read_text())
-        for broken in ({**fresh, 'ok': False}, {**fresh, 'readAt': '2027-01-01T00:00:00Z'},
+        for broken in ({**fresh, 'ok': False}, {**fresh, 'readAt': '2027-01-01T00:00:00Z'}, {**fresh, 'readAt': '2999-01-01T00:00:00Z'},
                        {**fresh, 'status': {**fresh['status'], 'imageSha': 'main'}}):
             status.write_text(json.dumps(broken))
             with mock.patch.object(release.subprocess, 'run') as run:

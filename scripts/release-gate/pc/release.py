@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import merge_hold
-from merge_pr import STATUS_PATH
+from merge_pr import CLOCK_SLACK, STATUS_PATH
 
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
@@ -49,7 +49,7 @@ def current_image(path: Path) -> str | None:
         document = json.loads(path.read_text())
         age = (datetime.now(timezone.utc) - merge_hold.parse_time(document["readAt"])).total_seconds()
         image = document["status"]["imageSha"]
-        return sha_argument(image) if document["ok"] is True and age < 300 else None
+        return sha_argument(image) if document["ok"] is True and -CLOCK_SLACK.total_seconds() <= age < 300 else None
     except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
         return None
 
