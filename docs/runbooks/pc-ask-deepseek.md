@@ -17,7 +17,9 @@ related_docs:
 - できるのは質問を送って答えを受け取ることだけ。シェル、ファイル転送、ポート転送、DeepSeek の起動や停止はできない。
 - DeepSeek は PC のファイルを読めない。読ませたい物は本文を送る(下の道具にファイルを指定する)。依頼は 400,000 バイトまで。
 - 業務と同じ DeepSeek を共用する。この入口からは同時に1件だけ。
-- 1件の上限は5分。超えたら受け取れた所までを返す。
+- DeepSeek の回答は5分まで。超えたら受け取れた所までを返す。質問を送り終える30秒を足すと、1件は最大6分。
+- DeepSeek 以外のモデルが DGX で動いている時は、質問を送らずに断る。
+- この入口は DeepSeek を起動しない。止まっている間は失敗(接続できない)になり、業務側で起動するまで使えない。
 - Pi5 の記録(journalctl の `deepseek-ask`)に残るのは文字数、秒、結果だけで、中身は残らない。
 
 ## 使い方
@@ -27,12 +29,13 @@ python3 scripts/release-gate/pc/ask_deepseek.py --question '不具合の原因�
 echo '短い質問' | python3 scripts/release-gate/pc/ask_deepseek.py
 ```
 
-`--system <ファイル>`、`--max-tokens <1〜16384、既定8192>`、`--thinking` を足せる。ファイルは順につなぎ、`-` は標準入力。
+`--system <ファイル>`、`--max-tokens <1〜16384、既定8192>`、`--thinking` を足せる。ファイルは順につなぐ。標準入力は、質問もファイルも無い時か、`-` を書いた時に読む。
 答えは標準出力、状態は標準エラーに出る。終了コードは、成功が 0、途中まで(切断、時間切れ、出力の上限)が 3、失敗が 2。
 
 ## 止め方
 
-Pi5 の `E` の `authorized_keys` からこの鍵の行を消す。始まった質問は止まらない(長くても5分で終わる)。
+Pi5 の `E` の `authorized_keys` からこの鍵の行を消し、下の sudo の行も消す。鍵の行だけだと、開いたままの SSH 接続からは続けて使える。
+`E` のほかの行(反映、監視)はそのままにする。始まった質問は止まらない(最大6分で終わる)。
 
 ## 設置(Mac の担当が管理者として1回)
 
@@ -41,7 +44,7 @@ Pi5 の `E` の `authorized_keys` からこの鍵の行を消す。始まった�
 ### 0. 先に確かめる(通らなければ、ここで止めて理由を返す)
 
 Pi5 の `/opt/RaspberryPiSystem_002/infrastructure/docker/.env` を、値を表示せずに確かめる。2行とも `ok` になること。
-URL は `100.64.0.0/10` の住所の `http://<IPv4>:38081` だけを使える。
+URL は `100.64.0.0/10` の住所の `http://<IPv4>:38081` だけを使える。入口は `.env` から token だけを読み、接続先は手順1の root の物から読む。
 
 ```bash
 sudo python3 - <<'PY'
@@ -57,7 +60,8 @@ PY
 ### 1. Pi5
 
 1. main の確認した版の `scripts/release-gate/pi5/ask_deepseek.py` を `/usr/local/lib/deepseek-ask/ask_deepseek.py` に `root:root 0644`(フォルダは `0755`)で置き、写した SHA を控える。アプリの反映では入らないので、直したら写し直す。
-2. `visudo` で足す:
+2. `/etc/deepseek-ask/`(`root:root 0755`)と、接続先を1行で書いた `/etc/deepseek-ask/gateway`(`root:root 0644`、形は `http://<DGXの住所>:38081`)を作る。`.env` の値をそのまま写さず、DGX の住所であることを確かめて書く。DGX の住所が変わったらここも直す。
+3. `visudo` で足す:
 
 ```text
 E ALL=(root) NOPASSWD: /usr/bin/python3 -I /usr/local/lib/deepseek-ask/ask_deepseek.py
@@ -65,7 +69,7 @@ E ALL=(root) NOPASSWD: /usr/bin/python3 -I /usr/local/lib/deepseek-ask/ask_deeps
 
    引数まで書いてあるので、ほかの引数を足した実行は許されない(末尾に `""` は足さない。足すと一致しなくなる)。
 
-3. `E` の `authorized_keys` に足す(公開鍵は PC の `agent` の `~/.ssh/pi5-ask.pub`):
+4. `E` の `authorized_keys` に足す(公開鍵は PC の `agent` の `~/.ssh/pi5-ask.pub`):
 
 ```text
 restrict,from="<PCの住所>",command="/usr/bin/sudo -n /usr/bin/python3 -I /usr/local/lib/deepseek-ask/ask_deepseek.py" <公開鍵>
@@ -97,5 +101,5 @@ Host pi5-ask
 
 ## 戻し方
 
-- Pi5: `authorized_keys` の行と sudo の行を消し、`/usr/local/lib/deepseek-ask/` を消す。
+- Pi5: `authorized_keys` の行と sudo の行を消し、`/usr/local/lib/deepseek-ask/` と `/etc/deepseek-ask/` を消す。
 - PC: `agent` の ssh 設定の `Host pi5-ask` と `~/.ssh/pi5-ask`、`~/.ssh/pi5-ask.pub` を消す。

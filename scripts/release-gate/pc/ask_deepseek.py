@@ -26,6 +26,9 @@ REASONS = {
     "unavailable": "DeepSeek に接続できないか、今は使えません",
     "rejected": "DeepSeek に断られました(入力が長すぎる可能性)",
     "internal_error": "Pi5 の中で失敗しました",
+    "wrong_model": "いま DGX で動いているのは DeepSeek ではありません。送っていません",
+    "empty": "答えが空でした(--max-tokens を増やすか --thinking を外してやり直す)",
+    "unsafe_reply": "返事に秘密の値が含まれていたので捨てました",
 }
 
 
@@ -35,7 +38,7 @@ def say(message: str) -> None:
 
 def build_request(args: argparse.Namespace) -> dict[str, object]:
     parts = [args.question] if args.question else []
-    names = args.files or ([] if args.question and sys.stdin.isatty() else ["-"])
+    names = args.files or ([] if args.question else ["-"])
     for name in names:
         if name == "-":
             parts.append(sys.stdin.read())
@@ -55,7 +58,7 @@ def main(argv: list[str], ssh: Sequence[str] = SSH, timeout: float = TIMEOUT) ->
     parser.add_argument("--max-tokens", type=int, metavar="N", help="1〜16384")
     parser.add_argument("--thinking", action="store_true")
     parser.add_argument("--question", help="ファイルより前に置く質問文")
-    parser.add_argument("files", nargs="*", help="本文を送るファイル。- は標準入力")
+    parser.add_argument("files", nargs="*", help="本文を送るファイル。- は標準入力(質問もファイルも無い時は - なしで読む)")
     args = parser.parse_args(argv)
     try:
         request = build_request(args)

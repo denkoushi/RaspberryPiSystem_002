@@ -27,6 +27,8 @@ MAX_CONTENT = 2_000_000
 MAX_LINE = 1024 * 1024
 MODEL = "system-prod-primary"
 TAILNET = ipaddress.ip_network("100.64.0.0/10")
+# gateway の business 用 DeepSeek の profile ID。ほかのモデルが動いている時は質問を送らない。
+DEEPSEEK_PROFILES = ("business_deepseek_v41_flash_tp2", "business_deepseek_v41_flash_1214_tp2")
 NOBODY = 65534
 
 
@@ -57,7 +59,8 @@ def connection(host: str, port: int, timeout: float) -> http.client.HTTPConnecti
 
 @dataclass(frozen=True)
 class Sources:
-    program: Path = Path(__file__)
+    # root だけが書けるフォルダ。接続先の gateway ファイルを置き、排他にも使う(プログラムを写し直しても変わらない)。
+    config_dir: Path = Path("/etc/deepseek-ask")
     env_file: Path = Path("/opt/RaspberryPiSystem_002/infrastructure/docker/.env")
     connect: Callable[..., http.client.HTTPConnection] = connection
     drop: Callable[[], None] = drop_privileges
@@ -66,8 +69,11 @@ class Sources:
     read_timeout: float = 130
 
 
-def lock_program(path: Path) -> int:
-    fd = os.open(path, os.O_RDONLY)
+def lock_entry(directory: Path) -> int:
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        raise Refused("not_configured") from None
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
@@ -76,24 +82,31 @@ def lock_program(path: Path) -> int:
     return fd
 
 
-def read_config(path: Path) -> tuple[str, int, str]:
-    """Return (host, port, token). The file is writable without root, so the destination is restricted."""
+def read_file(path: Path) -> str:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError("not a regular file")
+        data = stream.read(MAX_FILE + 1)
+    if len(data) > MAX_FILE:
+        raise ValueError("file too large")
+    return data.decode("utf-8")
+
+
+def read_config(env_file: Path, gateway_file: Path) -> tuple[str, int, str]:
+    """Return (host, port, token).
+
+    .env is writable without root, so only the token comes from it. The destination comes from a root-owned file.
+    """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        with os.fdopen(fd, "rb") as stream:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                raise ValueError("not a regular file")
-            data = stream.read(MAX_FILE + 1)
-        if len(data) > MAX_FILE:
-            raise ValueError("file too large")
         values = {}
-        for line in data.decode("utf-8").split("\n"):
+        for line in read_file(env_file).split("\n"):
             key, separator, value = line.removesuffix("\r").partition("=")
             if separator:
                 if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
                     value = value[1:-1]
                 values[key] = value
-        url = re.fullmatch(r"http://([0-9.]+):38081/?", values["LOCAL_LLM_BASE_URL"])
+        url = re.fullmatch(r"http://([0-9.]+):38081/?", read_file(gateway_file).strip())
         token = values["LOCAL_LLM_SHARED_TOKEN"]
         if (url and ipaddress.IPv4Address(url[1]) in TAILNET
                 and token and token.isascii() and token.isprintable()):
@@ -175,6 +188,14 @@ def expire(signum: int, frame: object) -> None:
     raise Expired
 
 
+def active_profile(client: http.client.HTTPConnection, token: str) -> tuple[int, object]:
+    client.request("GET", "/system/model-profiles", headers={"X-LLM-Token": token})
+    response = client.getresponse()
+    if response.status != 200:
+        return response.status, None
+    return 200, json.loads(response.read(MAX_FILE)).get("activeProfileId")
+
+
 def ask(sources: Sources, config: tuple[str, int, str], request: dict[str, object]) -> dict[str, object]:
     host, port, token = config
     messages = [{"role": "system", "content": request["system"]}] if request["system"] else []
@@ -184,19 +205,26 @@ def ask(sources: Sources, config: tuple[str, int, str], request: dict[str, objec
                        "chat_template_kwargs": {"enable_thinking": request["thinking"]}}).encode()
     parts: list[str] = []
     state: dict[str, object] = {"complete": False, "finishReason": None}
-    started, status = time.monotonic(), None
+    started, status, profile = time.monotonic(), None, None
     previous = signal.signal(signal.SIGALRM, expire)
     try:
         signal.setitimer(signal.ITIMER_REAL, sources.total_timeout)
         client = sources.connect(host, port, sources.read_timeout)
         try:
+            status, profile = active_profile(client, token)
+        finally:
+            client.close()
+        if status == 200 and profile not in DEEPSEEK_PROFILES:
+            raise Refused("wrong_model")
+        if status == 200:
+            status = None
+            client = sources.connect(host, port, sources.read_timeout)
             client.request("POST", "/v1/chat/completions", body=body,
                            headers={"Content-Type": "application/json", "X-LLM-Token": token})
             response = client.getresponse()
             status = response.status
             if status == 200:
                 read_stream(response, parts, state)
-        finally:
             client.close()
     except (Expired, OSError, http.client.HTTPException, ValueError, LookupError, TypeError,
             AttributeError, RecursionError):
@@ -210,6 +238,11 @@ def ask(sources: Sources, config: tuple[str, int, str], request: dict[str, objec
                 404: "not_configured", 429: "busy"}.get(status, "unavailable")
         raise Refused(code)
     content = "".join(parts)
+    # 相手が token を返してきても PC へは渡さない(途中で切れた先頭だけの場合も含める)。
+    if token[:8] in content or token[:8] in str(state["finishReason"]):
+        raise Refused("unsafe_reply")
+    if state["complete"] and not content.strip():
+        raise Refused("empty")
     if not state["complete"]:
         return {"schemaVersion": 1, "error": "incomplete", "content": content}
     return {"schemaVersion": 1, "content": content, "finishReason": state["finishReason"],
@@ -221,8 +254,8 @@ def main(argv: list[str], sources: Sources = Sources(), input_fd: int = 0, input
     try:
         if argv:
             raise Refused("command_not_allowed")
-        lock = lock_program(sources.program)
-        config = read_config(sources.env_file)
+        lock = lock_entry(sources.config_dir)
+        config = read_config(sources.env_file, sources.config_dir / "gateway")
         sources.drop()
         request = check_request(read_request(input_fd, input_timeout))
         asked = len(request["prompt"]) + len(request["system"])
@@ -236,11 +269,9 @@ def main(argv: list[str], sources: Sources = Sources(), input_fd: int = 0, input
                     f"seconds={int(time.monotonic() - started)} result={reply.get('error', 'ok')}")
     except Exception:
         pass  # 記録の失敗で答えを失わない。
-    try:
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
-    finally:
-        if lock is not None:
-            os.close(lock)
+    if lock is not None:
+        os.close(lock)  # 受け手が読まなくても次の質問を止めないよう、返事を書く前に放す。
+    print(json.dumps(reply, separators=(",", ":")), flush=True)
     return 2 if "error" in reply else 0
 
 

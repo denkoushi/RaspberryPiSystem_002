@@ -54,16 +54,18 @@ class AskDeepseekEntryTest(unittest.TestCase):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
-        self.program, self.env = root / 'program', root / '.env'
-        self.program.touch()
+        self.config, self.env = root / 'config', root / '.env'
+        self.config.mkdir()
+        self.profile = 'business_deepseek_v41_flash_tp2'
         self.write_env()
         self.events, self.logs, self.sent = [], [], []
         self.status, self.lines = 200, [event('答え'), event(finish='stop'), DONE]
-        self.sources = entry.Sources(program=self.program, env_file=self.env, connect=self.connect,
+        self.sources = entry.Sources(config_dir=self.config, env_file=self.env, connect=self.connect,
                                      drop=lambda: self.events.append('drop'), log=self.logs.append)
 
     def write_env(self, url=URL, token=TOKEN):
-        self.env.write_text(f'# x\nOTHER=1\nLOCAL_LLM_BASE_URL={url}\nLOCAL_LLM_SHARED_TOKEN={token}\n')
+        self.env.write_text(f'# x\nOTHER=1\nLOCAL_LLM_BASE_URL=http://100.64.9.9:38081\nLOCAL_LLM_SHARED_TOKEN={token}\n')
+        (self.config / 'gateway').write_text(url + '\n')
 
     def connect(self, host, port, timeout):
         self.events.append('connect')
@@ -72,10 +74,16 @@ class AskDeepseekEntryTest(unittest.TestCase):
 
         class Connection:
             def request(self, method, path, body=None, headers=None):
-                test.sent.append((method, path, json.loads(body), headers))
+                self.method = method
+                if method == 'POST':
+                    test.sent.append((method, path, json.loads(body), headers))
 
             def getresponse(self):
-                return Response(test.status, test.lines)
+                if self.method == 'POST':
+                    return Response(test.status, test.lines)
+                response = Response(test.status, [])
+                response.read = lambda limit: json.dumps({'activeProfileId': test.profile}).encode()
+                return response
 
             def close(self):
                 pass
@@ -123,7 +131,7 @@ class AskDeepseekEntryTest(unittest.TestCase):
         reply = self.call({'system': '役', 'thinking': True, 'maxTokens': 5})
         self.assertIsInstance(reply.pop('seconds'), int)
         self.assertEqual(reply, {'schemaVersion': 1, 'content': '答え', 'finishReason': 'stop'})
-        self.assertEqual(self.events, ['drop', 'read', 'connect'])
+        self.assertEqual(self.events, ['drop', 'read', 'connect', 'connect'])
         method, path, body, headers = self.sent[0]
         self.assertEqual((method, path, headers['X-LLM-Token']), ('POST', '/v1/chat/completions', TOKEN))
         self.assertEqual(body, {'model': 'system-prod-primary', 'max_tokens': 5, 'temperature': 0.2,
@@ -162,8 +170,8 @@ class AskDeepseekEntryTest(unittest.TestCase):
         self.assertEqual(self.events, [])
         self.write_env(url=URL + '/')
         self.assertEqual(self.call()['content'], '答え')
-        self.env.rename(self.program.parent / 'real')
-        self.env.symlink_to(self.program.parent / 'real')
+        self.env.rename(self.config / 'real')
+        self.env.symlink_to(self.config / 'real')
         self.assertEqual(self.error(), 'not_configured')
 
     def test_nothing_happens_when_privileges_cannot_be_dropped(self):
@@ -185,9 +193,12 @@ class AskDeepseekEntryTest(unittest.TestCase):
         self.assertEqual(system.mock_calls, [mock.call.geteuid()])
 
     def test_one_at_a_time(self):
-        with self.program.open() as held:
+        held = os.open(self.config, os.O_RDONLY)
+        try:
             fcntl.flock(held, fcntl.LOCK_EX)
             self.assertEqual(self.error(), 'busy')
+        finally:
+            os.close(held)
         self.assertEqual(self.events, [])
         self.assertEqual(self.call()['content'], '答え')
 
@@ -203,6 +214,20 @@ class AskDeepseekEntryTest(unittest.TestCase):
             raise ConnectionRefusedError(URL + TOKEN)
 
         self.assertEqual(self.error(sources=dataclasses.replace(self.sources, connect=refuse)), 'unavailable')
+
+    def test_only_deepseek_is_asked(self):
+        for self.profile in ('business_glm', None):
+            self.assertEqual(self.error(), 'wrong_model')
+        self.assertEqual(self.sent, [])
+
+    def test_empty_or_token_bearing_answers_are_dropped(self):
+        for expected, lines in (('empty', [event(finish='length'), DONE]),
+                                ('unsafe_reply', [event(TOKEN, 'stop'), DONE]),
+                                ('unsafe_reply', [event(TOKEN[:9])]),
+                                ('unsafe_reply', [event('a', TOKEN), DONE])):
+            with self.subTest(expected=expected):
+                self.lines = lines
+                self.assertEqual(set(self.call()), {'schemaVersion', 'error'})
 
     def test_cut_off_answers(self):
         def reset():
@@ -258,6 +283,8 @@ class AskDeepseekClientTest(unittest.TestCase):
         self.assertEqual(json.loads(self.sent.read_bytes()), {
             'schemaVersion': 1, 'prompt': f'何?\n===== {first} =====\n中身\n標準入力',
             'system': '役', 'maxTokens': 9, 'thinking': True})
+        self.run_client(['--question', '何?'], stdin='読まない')
+        self.assertEqual(json.loads(self.sent.read_bytes())['prompt'], '何?')
         self.run_client(stdin='だけ')
         self.assertEqual(json.loads(self.sent.read_bytes()),
                          {'schemaVersion': 1, 'prompt': 'だけ', 'thinking': False})
