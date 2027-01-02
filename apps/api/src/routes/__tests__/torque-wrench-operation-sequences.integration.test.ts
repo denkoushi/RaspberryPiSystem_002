@@ -23,6 +23,7 @@
  *   - 通信の失敗と返事の消失、閲覧権限(VIEWER)の画面、組立・トレーニング・点検画面への影響。
  *   - 同時に押すのは、同じ内容の型番・レンチ・グループの登録だけ。
  */
+import { MeasuringInstrumentStatus } from '@prisma/client';
 import { TORQUE_WRENCH_STORAGE_LOCATIONS, normalizeFastenerText } from '@raspi-system/shared-types';
 import * as fc from 'fast-check';
 import type { AsyncCommand } from 'fast-check';
@@ -79,7 +80,7 @@ const COUNT_ONLY = {
 const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
 const PREFIX = `TWSEQ${Date.now().toString(36).toUpperCase()}`;
 
-const STATUSES = ['AVAILABLE', 'IN_USE', 'MAINTENANCE', 'RETIRED'] as const;
+const STATUSES = Object.values(MeasuringInstrumentStatus);
 /** [最小, 最大]。後ろの3つは画面から打てるが断られる値 */
 const RANGES = [[10, 50], [10, 50], [1, 100], [10, 50], [1, 100], [50, 10], [10, 10], [-1, 10]] as const;
 /** [下限, 規定, 上限, 単位] */
