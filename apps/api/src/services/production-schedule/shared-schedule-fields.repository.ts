@@ -116,8 +116,8 @@ export const sharedScheduleFieldsRepository = {
     });
   },
 
-  upsertPartProcessingType(input: PartProcessingTypeUpsertInput) {
-    return prisma.productionSchedulePartProcessingType.upsert({
+  upsertPartProcessingType(input: PartProcessingTypeUpsertInput, client: Prisma.TransactionClient = prisma) {
+    return client.productionSchedulePartProcessingType.upsert({
       where: {
         csvDashboardId_fhincd: {
           csvDashboardId: input.csvDashboardId,

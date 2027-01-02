@@ -255,7 +255,7 @@ describe('production-schedule-command.service', () => {
       .toBeLessThan(vi.mocked(sharedScheduleFieldsRepository.updateRowNoteFields).mock.invocationCallOrder[0]);
   });
 
-  it('部品の処理を消すと同一トランザクションで部品処理と対象部品の全行のprocessingTypeをクリアする', async () => {
+  it('部品の処理を消すと同一トランザクションで部品ロック後に対象行を抽出し、部品処理と全行のprocessingTypeをクリアする', async () => {
     vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([{ rowId: 'row-b' }, { rowId: 'row-a' }]);
     const result = await upsertProductionSchedulePartProcessingTypeByFhincd({
       fhincd: 'P-001',
@@ -266,15 +266,41 @@ describe('production-schedule-command.service', () => {
     expect(prisma.$transaction).toHaveBeenCalledExactlyOnceWith(expect.any(Function), {
       isolationLevel: 'ReadCommitted', maxWait: 5_000, timeout: 15_000,
     });
+    expect(String(vi.mocked(prisma.$executeRaw).mock.calls[0]?.[0])).toContain('pg_advisory_xact_lock');
+    expect(vi.mocked(prisma.$executeRaw).mock.invocationCallOrder[0])
+      .toBeLessThan(vi.mocked(prisma.$queryRaw).mock.invocationCallOrder[0]);
     expect(acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(prisma, ['row-a', 'row-b']);
     expect(sharedScheduleFieldsRepository.deletePartProcessingType).toHaveBeenCalledExactlyOnceWith(
       expect.any(String), 'P-001', prisma
     );
     expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenNthCalledWith(1, 'row-a', { processingType: null }, prisma);
     expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenNthCalledWith(2, 'row-b', { processingType: null }, prisma);
+    expect(prisma.$executeRaw).toHaveBeenCalledTimes(3);
+    expect(vi.mocked(prisma.$executeRaw).mock.calls[1]?.[1]).toBe('row-a');
+    expect(vi.mocked(prisma.$executeRaw).mock.calls[2]?.[1]).toBe('row-b');
+  });
+
+  it('行の処理削除で全角空白・タブ付きFHINCDの対象行抽出が0件でも操作対象行自身は必ずクリアされる', async () => {
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({
+      id: 'row-fullwidth',
+      rowData: { FHINCD: '\u3000\tP-002\u3000' },
+    } as never);
+    vi.mocked(prisma.$queryRaw).mockResolvedValueOnce([]);
+    const result = await upsertProductionScheduleProcessingType({
+      rowId: 'row-fullwidth',
+      processingType: '',
+      locationKey: 'site',
+    });
+    expect(result).toEqual({ success: true, processingType: null });
+    expect(acquireProductionScheduleParentRowLocksInTransaction).toHaveBeenCalledExactlyOnceWith(prisma, ['row-fullwidth']);
+    expect(sharedScheduleFieldsRepository.deletePartProcessingType).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String), 'P-002', prisma
+    );
+    expect(sharedScheduleFieldsRepository.updateRowNoteFields).toHaveBeenCalledExactlyOnceWith(
+      'row-fullwidth', { processingType: null }, prisma
+    );
     expect(prisma.$executeRaw).toHaveBeenCalledTimes(2);
-    expect(vi.mocked(prisma.$executeRaw).mock.calls[0]?.[1]).toBe('row-a');
-    expect(vi.mocked(prisma.$executeRaw).mock.calls[1]?.[1]).toBe('row-b');
+    expect(vi.mocked(prisma.$executeRaw).mock.calls[1]?.[1]).toBe('row-fullwidth');
   });
 
   it('納期監査のbeforeDueDateはロック取得後に読み取る', async () => {
