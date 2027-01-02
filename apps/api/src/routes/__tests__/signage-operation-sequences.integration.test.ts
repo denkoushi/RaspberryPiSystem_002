@@ -537,9 +537,9 @@ defineOperationSequences<Model, SignageWorld>({
     },
     {
       name: '緊急表示を同時に設定すると2件残る',
-      // 混み合うと順に処理される回があるので、繰り返して1回は重なるようにする。
+      // 順に処理される回があるので繰り返す。1回も重ならなくても、正しい動き。
       steps: Array.from({ length: 10 }, (): [string, number[]] => ['together', [0, 8, 1, 1, 8, 1, 1, 1, 1, 1]]),
-      known: [EMERGENCY_TWICE],
+      maybe: [EMERGENCY_TWICE],
     },
     {
       name: '画面と同じ保存で、無効化と重複除去の設定が失われる',

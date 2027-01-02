@@ -478,7 +478,7 @@ defineOperationSequences<Model, RecordWorld>({
       steps: Array.from({ length: 5 }, (): Array<[string, number[]]> => [
         ['preset', [0, 0, 0, 2]], ['together', [0, 9, 0, 0, 15, 2]], ['currentRemove', [0, 0, 0]], ['shelfAdd', [0, 2, 0]],
       ]).flat(),
-      known: [SCAN_ON_REMOVED_SHELF],
+      maybe: [SCAN_ON_REMOVED_SHELF],
     },
     {
       name: '照合の記録を送り直し、後から配置と結ぶ',

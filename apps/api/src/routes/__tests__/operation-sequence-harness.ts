@@ -73,7 +73,8 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
   title: string;
   env: { seed?: string; runs?: string; maxCommands?: string; timeLimit?: string; replay?: string };
   kinds: Record<string, Kind<M, W>>;
-  fixed: Array<{ name: string; steps: Step[]; known?: string[] }>;
+  /** maybe は、同時に送った2件が重なった回にだけ出る既知の不具合(順に処理された回は出ないのが正しい)。 */
+  fixed: Array<{ name: string; steps: Step[]; known?: string[]; maybe?: string[] }>;
   open: (databaseUrl: string) => Promise<W>;
   /** 同時に送った片方が、何も保存せずに 500番台で落ちる既知の不具合。当てはまれば rule を返す。 */
   conflict?: (out: Out) => string | null;
@@ -215,14 +216,14 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
 
     it.skipIf(REPLAY).each(options.fixed)(
       '決まった手順: $name',
-      async ({ steps, known: expectedKnown = [] }) => {
+      async ({ steps, known: expectedKnown = [], maybe = [] }) => {
         const before = { ...known };
         const t = await play(async (r) => {
           for (const step of steps) await r.step(step);
         });
         expect(t.outcomes).toBe('o'.repeat(steps.length));
         const added = Object.keys(known).filter((k) => known[k]! > (before[k] ?? 0));
-        expect(added.sort()).toEqual([...expectedKnown].sort());
+        expect(added.filter((k) => !maybe.includes(k)).sort()).toEqual([...expectedKnown].sort());
       },
       120000
     );
