@@ -457,7 +457,7 @@ describe('replaceItemTag', () => {
     const { db, tx } = makeDb({ tags: [] });
     tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
     const tag = await replaceItemTag(db as never, 'comp-1', ' NEW ', { clientId: 'c1' });
-    expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({ where: { id: 't-old' }, data: { compartmentId: null } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-old', compartmentId: 'comp-1' }, data: { compartmentId: null } });
     expect(tx.inventoryNfcTag.create).toHaveBeenCalledWith({ data: { uid: 'NEW', kind: 'ITEM', compartmentId: 'comp-1' } });
     expect(tag).toMatchObject({ uid: 'NEW', kind: 'ITEM' });
     expect(tx.inventoryTransaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -478,10 +478,10 @@ describe('replaceItemTag', () => {
     const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
     tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
     const tag = await replaceItemTag(db as never, 'comp-1', 'FREE', { clientId: 'c1' });
-    expect(tx.inventoryNfcTag.update).toHaveBeenNthCalledWith(1, { where: { id: 't-old' }, data: { compartmentId: null } });
-    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
-    expect(tx.inventoryNfcTag.update.mock.invocationCallOrder[0]).toBeLessThan(tx.inventoryNfcTag.updateMany.mock.invocationCallOrder[0]!);
-    expect(tx.inventoryNfcTag.update).toHaveBeenNthCalledWith(2, { where: { id: 't-free' }, data: { kind: 'ITEM', compartmentId: 'comp-1' } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenNthCalledWith(1, { where: { id: 't-old', compartmentId: 'comp-1' }, data: { compartmentId: null } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenNthCalledWith(2, { where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
+    expect(tx.inventoryNfcTag.update).toHaveBeenCalledTimes(1);
+    expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({ where: { id: 't-free' }, data: { kind: 'ITEM', compartmentId: 'comp-1' } });
     expect(tx.inventoryNfcTag.create).not.toHaveBeenCalled();
     expect(tag).toMatchObject({ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: 'comp-1' });
     expect(tx.inventoryTransaction.create).toHaveBeenCalledWith({ data: expect.objectContaining({
@@ -492,11 +492,23 @@ describe('replaceItemTag', () => {
   it('refuses a released ITEM tag that another compartment claimed first', async () => {
     const { db, tx } = makeDb({ tags: [{ id: 't-free', uid: 'FREE', kind: 'ITEM', compartmentId: null, quantity: null }] });
     tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
-    tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 0 });
+    tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
     await expect(replaceItemTag(db as never, 'comp-1', 'FREE', {})).rejects.toMatchObject({ statusCode: 409, message: 'このUIDは既に使用されています' });
-    expect(tx.inventoryNfcTag.update).toHaveBeenCalledTimes(1);
-    expect(tx.inventoryNfcTag.update).toHaveBeenCalledWith({ where: { id: 't-old' }, data: { compartmentId: null } });
-    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenNthCalledWith(1, { where: { id: 't-old', compartmentId: 'comp-1' }, data: { compartmentId: null } });
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenNthCalledWith(2, { where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
+    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
+    expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
+  });
+
+  it('refuses with 409 when the old tag was reassigned to another compartment concurrently', async () => {
+    const { db, tx } = makeDb({ tags: [] });
+    tx.inventoryCompartment.findUnique.mockResolvedValueOnce({ id: 'comp-1', inventoryItemId: 'item-1', stockQuantity: 4, drawer: { shelf: { plant: 'mishima' } }, itemTag: { id: 't-old', uid: 'OLD' } });
+    tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(replaceItemTag(db as never, 'comp-1', 'NEW', {})).rejects.toThrow(new InventoryConflictError('タグの登録が変わりました'));
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledTimes(1);
+    expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-old', compartmentId: 'comp-1' }, data: { compartmentId: null } });
+    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
+    expect(tx.inventoryNfcTag.create).not.toHaveBeenCalled();
     expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
   });
 

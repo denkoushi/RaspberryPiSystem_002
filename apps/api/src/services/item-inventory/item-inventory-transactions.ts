@@ -355,7 +355,11 @@ export async function replaceItemTag(db: PrismaClient, compartmentId: string, ui
       } } : undefined);
     }
     if (compartment.itemTag && compartment.itemTag.uid !== cleanUid) {
-      await tx.inventoryNfcTag.update({ where: { id: compartment.itemTag.id }, data: { compartmentId: null } });
+      const releasedOld = await tx.inventoryNfcTag.updateMany({
+        where: { id: compartment.itemTag.id, compartmentId },
+        data: { compartmentId: null },
+      });
+      if (releasedOld.count === 0) throw new InventoryConflictError('タグの登録が変わりました');
     }
     if (isReleasedItemTag) {
       await claimReleasedItemTag(tx, existing.id, compartmentId);

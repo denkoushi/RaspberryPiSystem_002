@@ -314,6 +314,31 @@ describe('RaspiInventoryPage response shapes', () => {
     }
   });
 
+  it('keeps the stock baseline captured when typing started even if items refetch before submit', async () => {
+    const correction = mutations.correction.mutateAsync;
+    correction.mockClear();
+    correction.mockResolvedValueOnce(undefined);
+    arrange();
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      const view = render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('修正後在庫'), { target: { value: '2' } });
+
+      // Background refetch updates displayed stock while the user still holds the typed value.
+      const refetchedItem: InventoryItem = {
+        ...registeredItem,
+        compartments: [{ ...registeredItem.compartments[0]!, stockQuantity: 1 }],
+      };
+      vi.mocked(useInventoryItems).mockReturnValue({ data: [refetchedItem] } as never);
+      view.rerender(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 }));
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('keeps Gmail schedule controls and full manual ingest off the inventory page', () => {
     arrange();
 
