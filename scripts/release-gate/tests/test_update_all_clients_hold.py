@@ -17,7 +17,11 @@ class UpdateAllClientsHoldTest(unittest.TestCase):
         self.log = self.home / 'log'
         self.fake('python3', 'echo "python3 ${*:2}" >>"$LOG"; echo "$PPID" >"$HOME/pid"\n'
                              '[ -z "${INTERRUPT:-}" ] || { kill -INT 0; sleep 5; }\nexit "${RELEASE_EXIT:-0}"')
-        self.fake('ssh', 'echo "ssh $*" >>"$LOG"; exit "${SSH_EXIT:-0}"')
+        # SIGINT などを受けた ssh は、自分で後始末して普通に終わることがある。
+        self.fake('ssh', 'echo "ssh $*" >>"$LOG"\n'
+                         'if [[ -n "${SET_SIGNAL:-}" && "$*" == *" set" ]]; then\n'
+                         '  trap \'exit "${SSH_EXIT:-255}"\' "$SET_SIGNAL"; kill -s "$SET_SIGNAL" 0; sleep 5\n'
+                         'fi\nexit "${SSH_EXIT:-0}"')
 
     def fake(self, name, body):
         path = self.home / 'bin' / name
@@ -68,6 +72,15 @@ class UpdateAllClientsHoldTest(unittest.TestCase):
         result, lines = self.release('main', 'inv.yml', '--limit', 'a b', INTERRUPT='1')
         self.assertIn(result.returncode, (130, -signal.SIGINT))
         self.assert_held_around_release(lines)
+
+    def test_interrupt_while_setting_the_hold_never_releases(self):
+        self.configure('pc-name\n')
+        for name, code in (('INT', 130), ('TERM', 143), ('HUP', 129)):
+            for ssh_exit in ('255', '0'):
+                with self.subTest(signal=name, ssh_exit=ssh_exit):
+                    result, lines = self.release('main', SET_SIGNAL=name, SSH_EXIT=ssh_exit)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    self.assertEqual([line.split()[-1] for line in lines], ['set', 'clear'], lines)
 
     def test_read_only_runs_and_unsafe_names_never_call_ssh(self):
         self.configure('pc-name\n')

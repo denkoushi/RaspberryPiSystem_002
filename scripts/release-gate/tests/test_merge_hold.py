@@ -4,6 +4,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -38,7 +39,24 @@ class MergeHoldTest(unittest.TestCase):
         state = hold.read(self.path)
         self.assertFalse(state['held'])
         self.assertIsNotNone(state['clearedAt'])
-        self.assertEqual([item.name for item in self.path.parent.iterdir()], [self.path.name])
+        self.assertEqual(sorted(item.name for item in self.path.parent.iterdir()),
+                         [self.path.name, f'{self.path.name}.lock'])
+
+    def test_set_and_clear_wait_for_the_lock(self):
+        code = ('import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); import merge_hold; '
+                'sys.exit(merge_hold.main([sys.argv[2]], Path(sys.argv[3])))')
+        for command, held in (('set', True), ('clear', False)):
+            with self.subTest(command=command):
+                before = self.path.read_text() if self.path.exists() else None
+                with hold.locked(self.path):
+                    process = subprocess.Popen([sys.executable, '-c', code, str(ROOT / 'pc'), command, str(self.path)],
+                                               stdout=subprocess.DEVNULL)
+                    self.addCleanup(process.kill)
+                    with self.assertRaises(subprocess.TimeoutExpired):
+                        process.wait(0.5)
+                    self.assertEqual(self.path.read_text() if self.path.exists() else None, before)
+                self.assertEqual(process.wait(10), 0)
+                self.assertIs(hold.read(self.path)['held'], held)
 
     def test_old_hold_stays_and_is_reported(self):
         start = datetime.now(timezone.utc) - timedelta(hours=3)

@@ -1,4 +1,5 @@
 import contextlib
+import fcntl
 from datetime import datetime, timedelta, timezone
 import importlib.util
 import io
@@ -112,6 +113,26 @@ class MergePrTest(unittest.TestCase):
                                           '--squash', '--match-head-commit', HEAD]])
         self.assertNotIn(['git', 'fetch', 'origin', 'main'], self.fake.calls)
 
+    def test_holds_the_lock_while_the_merge_command_runs(self):
+        lock = Path(f'{self.hold_path}.lock')
+        held = []
+
+        def run(argv):
+            if argv[:3] == ['gh', 'pr', 'merge']:
+                with open(lock, 'a') as stream, self.assertRaises(BlockingIOError):
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held.append(True)
+            return self.fake(argv)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gate.main(['merge', '12'], run, self.status_path, self.hold_path, lambda: NOW), 0)
+        self.assertEqual(held, [True])
+        with open(lock, 'a') as stream:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)  # 終われば外れる
+
+    def test_status_path_matches_the_service_that_writes_it(self):
+        service = (ROOT / 'pc/systemd/pi5-status@.service').read_text()
+        self.assertIn(f' --output {gate.STATUS_PATH}\n', service)
+
     def test_pull_request_state(self):
         for change, text in (({'state': 'MERGED'}, 'open'), ({'isDraft': True}, 'draft'),
                              ({'baseRefName': 'x'}, 'base'), ({'isCrossRepository': True}, 'fork'),
@@ -199,6 +220,8 @@ class MergePrTest(unittest.TestCase):
         self.fake.diff = 'docs/a.md\0apps/api/x.ts\0'
         self.refused('反映待ち')
         self.fake.diff = 'docs/kiosk-operation-guide/a.md\0'
+        self.refused('反映待ち')
+        self.fake.diff = 'apps/api/README.md\0'
         self.refused('反映待ち')
         self.fake.diff = ''
         for state in ('failure', 'pending'):

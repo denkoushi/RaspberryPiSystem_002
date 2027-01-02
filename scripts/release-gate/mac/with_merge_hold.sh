@@ -24,9 +24,14 @@ hold() {
     || echo "[WARN] PC のマージ停止の印を $1 できなかった。PC で merge_hold.py show を確かめる" >&2
 }
 
-# 中断でも、反映が終わるのを待ってから印を外す。':' なら子は通常どおり中断される。
-trap ':' HUP INT TERM
+# 中断は記録するだけにして、反映中なら終わるのを待ってから印を外す。子は通常どおり中断される。
+interrupted=0
+trap 'interrupted=129' HUP
+trap 'interrupted=130' INT
+trap 'interrupted=143' TERM
 trap 'hold clear' EXIT
 hold set
+# ssh は中断されても普通に終わることがあるので、記録を見て反映を始めない。
+[ "${interrupted}" -eq 0 ] || exit "${interrupted}"
 python3 "${release}" "$@"
 exit "$?"

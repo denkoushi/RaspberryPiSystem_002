@@ -7,21 +7,37 @@ reject a Pi5 status read before that. A hold is never removed automatically.
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import pwd
 import sys
 import tempfile
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# ファイルの場所を指定して読み込む試験でも、隣の部品を import できるようにする。
+sys.path.append(str(Path(__file__).resolve().parent))
+
+from read_pi5_status import TIMESTAMP_FORMAT
+
 STALE_AFTER = timedelta(hours=2)
 
 
 def default_path() -> Path:
     # HOME で別の場所に差し替えられないように、利用者の登録から求める。
     return Path(pwd.getpwuid(os.getuid()).pw_dir) / ".local/state/pi5-merge-hold.json"
+
+
+@contextlib.contextmanager
+def locked(path: Path) -> Iterator[None]:
+    """Exclusive lock shared by set/clear and the merge command."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(f"{path}.lock", "a") as stream:
+        fcntl.flock(stream, fcntl.LOCK_EX)
+        yield
 
 
 def parse_time(value: object) -> datetime:
@@ -77,6 +93,11 @@ def write(path: Path, held: bool, now: datetime) -> None:
         os.replace(temporary, path)
     finally:
         Path(temporary).unlink(missing_ok=True)
+    directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
 
 
 def main(argv: list[str], path: Path | None = None) -> int:
@@ -84,9 +105,10 @@ def main(argv: list[str], path: Path | None = None) -> int:
     parser.add_argument("command", choices=("set", "clear", "show"))
     command = parser.parse_args(argv).command
     path = path or default_path()
-    now = datetime.now(timezone.utc)
     if command != "show":
-        write(path, command == "set", now)
+        with locked(path):  # 進行中のマージがあれば終わるまで待つ。
+            write(path, command == "set", datetime.now(timezone.utc))
+    now = datetime.now(timezone.utc)
     state = read(path)
     print(describe(state, now) if state and state["held"] else "印はない")
     return 0

@@ -14,17 +14,21 @@ from collections.abc import Callable, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parents[3]
+# 文書の判定は CI の分類と同じものを使う。
+sys.path.append(str(ROOT / "scripts/ci"))
+
 import merge_hold
-from read_pi5_status import SHA_PATTERN, matches, unique_object, valid_status
+from classify_changes import is_document_path
+from read_pi5_status import READ_TIMEOUT, SHA_PATTERN, matches, unique_object, valid_status
 
 REPOSITORY = "denkoushi/RaspberryPiSystem_002"
-ROOT = Path(__file__).resolve().parents[3]
 STATUS_PATH = Path("/var/lib/pi5-watch/status.json")
 MAX_AGE = timedelta(seconds=120)
 CLOCK_SLACK = timedelta(seconds=5)
-# readAt は取得の後に付く(取得は最長30秒)ので、印を外す前に読み始めた状態を除く。
-HOLD_SETTLE = timedelta(seconds=30)
-REQUIRED_CHECKS = ("torque-release-required", "codeql", "deploy-impact", "gitleaks")
+# readAt は取得の後に付くので、取得の最長時間を足して、印を外す前に読み始めた状態を除く。
+HOLD_SETTLE = timedelta(seconds=READ_TIMEOUT)
+REQUIRED_CHECKS = ("ci-required", "torque-release-required", "codeql", "deploy-impact", "gitleaks")
 PASSING = ("success", "skipped", "neutral")
 REVIEW = "claude-review"
 REVIEW_PASSED = ("指摘なし", "重要な指摘なし")
@@ -36,13 +40,6 @@ Runner = Callable[[Sequence[str]], str]
 def run_command(argv: Sequence[str]) -> str:
     return subprocess.run(argv, cwd=ROOT, check=True, capture_output=True, text=True,
                           stdin=subprocess.DEVNULL, timeout=120).stdout
-
-
-def is_document(path: str) -> bool:
-    # docs/kiosk-operation-guide は API のイメージに入るので、アプリの変更として扱う。
-    if path.startswith("docs/kiosk-operation-guide"):
-        return False
-    return path.startswith("docs/") or path.endswith(".md")
 
 
 def pages(run: Runner, path: str, key: str | None = None) -> list[dict]:
@@ -131,7 +128,7 @@ def pi5_reasons(status_path: Path, hold_path: Path, now: datetime) -> tuple[list
 def pending_release(run: Runner, image_sha: str) -> list[str]:
     run(["git", "fetch", "origin", "main"])
     names = run(["git", "diff", "--name-only", "--no-renames", "-z", image_sha, "origin/main", "--"])
-    waiting = [name for name in names.split("\0") if name and not is_document(name)]
+    waiting = [name for name in names.split("\0") if name and not is_document_path(name)]
     return [f"文書だけの PR だが、main に反映待ちの変更がある ({len(waiting)} 件。例 {waiting[0]})"] if waiting else []
 
 
@@ -163,7 +160,7 @@ def evaluate(number: int, run: Runner, status_path: Path, hold_path: Path,
     if sha is not None:
         try:
             paths = changed_paths(run, number, expected)
-            documents_only = all(is_document(path) for path in paths)
+            documents_only = all(is_document_path(path) for path in paths)
             if any(path.startswith(".github/workflows/") for path in paths):
                 reasons.append(".github/workflows/ を変えている")
         except unreadable:
@@ -180,6 +177,12 @@ def evaluate(number: int, run: Runner, status_path: Path, hold_path: Path,
     return reasons + local, sha
 
 
+def refuse(reasons: list[str]) -> int:
+    for reason in reasons:
+        print(" ".join(reason.split()), file=sys.stderr)
+    return 1
+
+
 def main(argv: list[str], run: Runner = run_command, status_path: Path = STATUS_PATH,
          hold_path: Path | None = None,
          clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> int:
@@ -189,22 +192,24 @@ def main(argv: list[str], run: Runner = run_command, status_path: Path = STATUS_
     args = parser.parse_args(argv)
     hold_path = hold_path or merge_hold.default_path()
     reasons, sha = evaluate(args.number, run, status_path, hold_path, clock())
-    if not reasons and args.command == "merge":
-        # 確かめている間に反映が始まることがあるので、直前にもう一度見る。
-        reasons = pi5_reasons(status_path, hold_path, clock())[0]
     if reasons or sha is None:
-        for reason in reasons:
-            print(" ".join(reason.split()), file=sys.stderr)
-        return 1
+        return refuse(reasons)
     if args.command == "check":
         print(f"全部の条件を満たす (head {sha})")
         return 0
-    try:
-        run(["gh", "pr", "merge", str(args.number), "--repo", REPOSITORY, "--squash", "--match-head-commit", sha])
-    except (OSError, subprocess.SubprocessError) as error:
-        detail = " ".join(str(getattr(error, "stderr", None) or error).split())
-        print(f"マージの命令が失敗した。PR の状態を確かめる: {detail}", file=sys.stderr)
-        return 1
+    # ロックを持つ間、反映の準備中の印は付かない(Mac の set はマージの終了を待つ)。
+    with merge_hold.locked(hold_path):
+        # 確かめている間に反映が始まることがあるので、直前にもう一度見る。
+        reasons = pi5_reasons(status_path, hold_path, clock())[0]
+        if reasons:
+            return refuse(reasons)
+        try:
+            run(["gh", "pr", "merge", str(args.number), "--repo", REPOSITORY,
+                 "--squash", "--match-head-commit", sha])
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = " ".join(str(getattr(error, "stderr", None) or error).split())
+            print(f"マージの命令が失敗した。PR の状態を確かめる: {detail}", file=sys.stderr)
+            return 1
     print(f"マージした (head {sha})")
     return 0
 
