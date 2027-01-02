@@ -3,10 +3,20 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ciWorkerDatabaseUrl } from '../../../test/ci-worker-database.js';
 import type { ItemLoanAnalyticsRepository } from '../item-loan-analytics.repository.js';
 
-const url = process.env.TEST_DATABASE_URL?.trim() || ciWorkerDatabaseUrl();
+const workerUrl = ciWorkerDatabaseUrl();
+const url = process.env.TEST_DATABASE_URL?.trim() || workerUrl;
+const isSafeTestDatabaseUrl = (candidate: string | undefined): candidate is string => {
+  if (!candidate) return false;
+  if (workerUrl && candidate === workerUrl) return true;
+  try {
+    return /test/i.test(new URL(candidate).pathname);
+  } catch {
+    return false;
+  }
+};
 const PREFIX = `ILA${process.pid.toString(36)}${Math.random().toString(36).slice(2, 6)}`.toUpperCase();
 
-describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pathname)))(
+describe.skipIf(!isSafeTestDatabaseUrl(url))(
   'ItemLoanAnalyticsRepository (integration)',
   () => {
     const originalDatabaseUrl = process.env.DATABASE_URL;
@@ -15,7 +25,6 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     let employeeId = '';
     const loanIds: string[] = [];
     const toolLabel = `${PREFIX}-drill`;
-    let ready = false;
 
     beforeAll(async () => {
       process.env.DATABASE_URL = url;
@@ -65,13 +74,20 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         }),
       ]);
       loanIds.push(...created.map((l) => l.id));
-      ready = true;
     }, 60000);
 
     afterAll(async () => {
-      if (db && ready) {
-        await db.loan.deleteMany({ where: { id: { in: loanIds } } });
-        await db.employee.deleteMany({ where: { id: employeeId } });
+      if (db) {
+        const loanOr = [
+          ...(loanIds.length > 0 ? [{ id: { in: loanIds } }] : []),
+          ...(employeeId ? [{ employeeId }] : []),
+        ];
+        if (loanOr.length > 0) {
+          await db.loan.deleteMany({ where: { OR: loanOr } });
+        }
+        if (employeeId) {
+          await db.employee.deleteMany({ where: { id: employeeId } });
+        }
       }
       await db?.$disconnect();
       if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL;
