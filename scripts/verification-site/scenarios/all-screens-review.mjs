@@ -4,14 +4,14 @@
 // 画面ごとの「開くまでの秒」と通信の回数は screens.json に残す。引数を付けると、その文字を含む道だけ開く。
 import fs from 'node:fs';
 import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
-import { compareScreens, SCREENS, SITE_CANNOT, splitFailures } from '../all-screens.mjs';
+import { compareScreens, filterScreens, SCREENS, SITE_CANNOT, splitFailures } from '../all-screens.mjs';
 import { closeAll, finish, OUT, step } from './lib.mjs';
 import { createScreenSession, visitScreen } from './all-screens-common.mjs';
 
 const only = process.argv.slice(2);
 const results = [];
 const noData = [];
-const screens = SCREENS.filter((s) => !only.length || only.some((o) => s.path.includes(o)));
+const screens = filterScreens(SCREENS, only);
 const save = () => fs.writeFileSync(`${OUT}/screens.json`, JSON.stringify({ results, noData }, null, 2));
 
 await step('画面一覧(App.tsx)と行き先の表を突き合わせる', async () => {

@@ -6,6 +6,8 @@ import {
   createSanitizer,
   DEFAULT_OPTIONS,
   formatUsage,
+  isSafeHref,
+  matchClickTarget,
   parseCliArgs,
   pickClickTargets,
   selectTargetScreens,
@@ -19,11 +21,12 @@ test('安全ガードは検証場とローカル開発環境(loopback)だけを�
   assert.equal(assertSafeTargetOrigin('https://[::1]:8443/admin'), 'https://[::1]:8443');
 });
 
-test('安全ガードは本番 Pi5 や外部ホスト・不正 URL を拒否する', () => {
+test('安全ガードは本番 Pi5・外部ホスト・認証情報付き URL・不正 URL を拒否する', () => {
   const forbidden = [
     '',
     'not-a-url',
     'file:///etc/passwd',
+    'http://user:pass@127.0.0.1:4511',
     'http://192.168.128.131',
     'https://100.106.158.2/admin',
     'http://pi5.local/kiosk',
@@ -35,33 +38,46 @@ test('安全ガードは本番 Pi5 や外部ホスト・不正 URL を拒否す�
   }
 });
 
-test('CLI オプションの解釈・絞り込み・上限指定と異常入力の拒否', () => {
+test('isSafeHref はプロトコル相対・外部リンク・危険スキームを拒否する', () => {
+  assert.equal(isSafeHref('/admin/clients'), true);
+  assert.equal(isSafeHref('#section'), true);
+  assert.equal(isSafeHref('http://127.0.0.1:4511/kiosk'), true);
+  for (const bad of ['//example.com/x', '//192.168.1.10/x', '\\\\example.com', 'https://example.com', 'mailto:a@b.com', 'javascript:alert(1)', 'data:text/html,x']) {
+    assert.equal(isSafeHref(bad), false, `拒否すべき href: ${bad}`);
+  }
+});
+
+test('CLI オプションの解釈・絞り込み・分割実行・上限指定と異常入力の拒否', () => {
   const opts = parseCliArgs([
     '--only', '/admin/clients,/kiosk/portal',
+    '--start-screen', '3',
     '--max-clicks=5',
     '--max-screens', '2',
     '--click-timeout-ms', '3000',
     '--base-url', 'http://localhost:5173',
-    '--out', '/tmp/capture-out',
     'planning-board',
   ]);
   assert.deepEqual(opts.only, ['/admin/clients', '/kiosk/portal', 'planning-board']);
+  assert.equal(opts.startScreen, 3);
   assert.equal(opts.maxClicks, 5);
   assert.equal(opts.maxScreens, 2);
   assert.equal(opts.clickTimeoutMs, 3000);
   assert.equal(opts.baseUrl, 'http://localhost:5173');
-  assert.equal(opts.outDir, '/tmp/capture-out');
 
   assert.throws(() => parseCliArgs(['--base-url', 'http://192.168.1.10']), /安全ガード/);
+  assert.throws(() => parseCliArgs(['--start-screen', '0']), /1 以上/);
   assert.throws(() => parseCliArgs(['--max-clicks', '-1']), /整数/);
   assert.throws(() => parseCliArgs(['--max-screens', '0']), /1 以上/);
+  assert.throws(() => parseCliArgs(['--out', '/tmp/x']), /不明なオプション/);
   assert.throws(() => parseCliArgs(['--unknown-flag']), /不明なオプション/);
 });
 
-test('対象画面の絞り込みと maxScreens の上限が効く', () => {
-  const matched = selectTargetScreens(SCREENS, { only: ['/admin/backup'], maxScreens: 2 });
-  assert.equal(matched.length, 2);
-  assert.ok(matched.every((s) => s.path.includes('/admin/backup')));
+test('対象画面の絞り込みと startScreen / maxScreens による分割が効く', () => {
+  const allBackup = selectTargetScreens(SCREENS, { only: ['/admin/backup'] });
+  const firstTwo = selectTargetScreens(SCREENS, { only: ['/admin/backup'], startScreen: 1, maxScreens: 2 });
+  const nextTwo = selectTargetScreens(SCREENS, { only: ['/admin/backup'], startScreen: 3, maxScreens: 2 });
+  assert.equal(firstTwo.length, 2);
+  assert.deepEqual([...firstTwo, ...nextTwo], allBackup.slice(0, 4));
 
   const allDefault = selectTargetScreens(SCREENS, DEFAULT_OPTIONS);
   assert.equal(allDefault.length, SCREENS.length);
@@ -73,11 +89,14 @@ test('サニタイザは秘密の値と個人名を伏字化する', () => {
     secrets: ['super-secret-pass', 'client-key-kenshoba-sendai01'],
   });
 
-  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 Bearer my.secret.tok super-secret-pass');
+  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 client-key-other super-secret-pass');
   assert.ok(!secretText.includes('client-key-kenshoba-sendai01'));
+  assert.ok(!secretText.includes('client-key-other'));
   assert.ok(!secretText.includes('super-secret-pass'));
   assert.ok(!secretText.includes('abc123'));
   assert.ok(!secretText.includes('my.secret.tok'));
+  assert.ok(!secretText.includes('dXNlcjpwYXNz'));
+  assert.ok(!secretText.includes('sid123'));
 
   const piiText = sanitize('担当者: 鈴木 一郎 / 作業者:山田太郎 / 佐藤花子 / user@example.com');
   assert.ok(!piiText.includes('鈴木'));
@@ -93,7 +112,7 @@ test('押下対象の選定は非表示・無効・外部リンクと同一ラ�
     { candidateIndex: 0, tag: 'button', role: 'button', label: '非表示', visible: false, disabled: false, href: '' },
     { candidateIndex: 1, tag: 'button', role: 'button', label: '無効', visible: true, disabled: true, href: '' },
     { candidateIndex: 2, tag: 'a', role: 'link', label: '外部', visible: true, disabled: false, href: 'https://example.com' },
-    { candidateIndex: 3, tag: 'a', role: 'link', label: 'メール', visible: true, disabled: false, href: 'mailto:a@example.com' },
+    { candidateIndex: 3, tag: 'a', role: 'link', label: '相対外部', visible: true, disabled: false, href: '//evil.example/path' },
     { candidateIndex: 4, tag: 'button', role: 'button', label: '編集', visible: true, disabled: false, href: '' },
     { candidateIndex: 5, tag: 'button', role: 'button', label: '編集', visible: true, disabled: false, href: '' },
     { candidateIndex: 6, tag: 'a', role: 'link', label: '詳細', visible: true, disabled: false, href: '/admin/clients' },
@@ -110,6 +129,24 @@ test('押下対象の選定は非表示・無効・外部リンクと同一ラ�
   assert.deepEqual(pickClickTargets(candidates, 0), []);
 });
 
+test('matchClickTarget は開き直し後の順番ずれを追従し、無効化・消滅・外部リンク化は拒否する', () => {
+  const target = { candidateIndex: 2, tag: 'button', role: 'button', label: '保存', href: '' };
+  // 順番がずれても同一要素なら追従
+  const shifted = [
+    { candidateIndex: 0, tag: 'button', role: 'button', label: '別のボタン', visible: true, disabled: false, href: '' },
+    { candidateIndex: 3, tag: 'button', role: 'button', label: '保存', visible: true, disabled: false, href: '' },
+  ];
+  assert.equal(matchClickTarget(shifted, target), 3);
+
+  // 無効化・非表示・消滅なら null
+  assert.equal(matchClickTarget([{ candidateIndex: 2, tag: 'button', role: 'button', label: '保存', visible: true, disabled: true, href: '' }], target), null);
+  assert.equal(matchClickTarget([{ candidateIndex: 2, tag: 'button', role: 'button', label: '削除', visible: true, disabled: false, href: '' }], target), null);
+
+  // ラベル無し要素は順番がずれたら誤押下防止のため null
+  const unlabeled = { candidateIndex: 1, tag: 'button', role: 'button', label: '', href: '' };
+  assert.equal(matchClickTarget([{ candidateIndex: 2, tag: 'button', role: 'button', label: '', visible: true, disabled: false, href: '' }], unlabeled), null);
+});
+
 test('ファイル名スラッグは ASCII 安全文字列になり個人名を含めない', () => {
   assert.equal(slugifySegment('/admin/clients'), 'admin-clients');
   const jpSlug = slugifySegment('山田太郎', 'el');
@@ -122,6 +159,7 @@ test('サマリ集計とヘルプ文字列が正しく生成される', () => {
     { kind: 'initial', image: 'click-capture/001/00-initial.png', hasError: false },
     { kind: 'click', image: 'click-capture/001/01-button-1.png', hasError: false },
     { kind: 'click', image: 'click-capture/001/02-button-2.png', hasError: true },
+    { kind: 'click', image: null, skipped: true, hasError: false },
   ];
   assert.deepEqual(
     summarizeCapture(entries, { screensTargeted: 1, screensOpened: 1, screensSkippedNoData: 0 }),
@@ -130,10 +168,13 @@ test('サマリ集計とヘルプ文字列が正しく生成される', () => {
       screensOpened: 1,
       screensSkippedNoData: 0,
       clicksAttempted: 2,
+      clicksSkipped: 1,
       clicksWithErrors: 1,
       imagesSaved: 3,
     },
   );
+  assert.match(formatUsage(), /--start-screen/);
   assert.match(formatUsage(), /--max-clicks/);
   assert.match(formatUsage(), /--max-screens/);
+  assert.match(formatUsage(), /OUT_DIR/);
 });

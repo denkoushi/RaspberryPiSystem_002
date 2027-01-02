@@ -45,13 +45,15 @@ export function finish(script) {
 }
 
 // ---- 端末 ----
+export const IGNORED_CONSOLE_ERROR_RE = /ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/;
+
 // 4xx/5xx・通信の失敗・pageerror・console の error を events.jsonl に残す
 function watch(dev, page) {
   page.on('response', (r) => r.status() >= 400 && note({ dev, kind: 'http', status: r.status(), method: r.request().method(), url: r.url().replace(/clientKey=[^&]*/, '') }));
   const outside = (u) => !/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u);
   page.on('requestfailed', (r) => !outside(r.url()) && note({ dev, kind: 'requestfailed', url: r.url(), error: r.failure()?.errorText }));
   page.on('pageerror', (e) => note({ dev, kind: 'pageerror', message: String(e) }));
-  page.on('console', (m) => m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/.test(m.text()) && note({ dev, kind: 'console', text: m.text().slice(0, 300) }));
+  page.on('console', (m) => m.type() === 'error' && !IGNORED_CONSOLE_ERROR_RE.test(m.text()) && note({ dev, kind: 'console', text: m.text().slice(0, 300) }));
 }
 
 /** 偽の NFC エージェント。実機と同じく、タグを読んだときの1件だけを流す(つながった直後に何も流さない) */

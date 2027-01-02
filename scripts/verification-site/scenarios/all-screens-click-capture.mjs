@@ -6,11 +6,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
-import { cancelledByScreen, compareScreens, judge, SCREENS, screenUrl, SITE_CANNOT } from '../all-screens.mjs';
+import { compareScreens, judge, SCREENS, SITE_CANNOT } from '../all-screens.mjs';
 import {
   assertSafeTargetOrigin,
+  buildRedactionLists,
   createSanitizer,
   formatUsage,
+  matchClickTarget,
   parseCliArgs,
   pickClickTargets,
   selectTargetScreens,
@@ -18,8 +20,15 @@ import {
   summarizeCapture,
 } from '../all-screens-click-capture.mjs';
 import { maskPath } from '../screen-log.mjs';
-import { closeAll, finish, OUT, sql, step } from './lib.mjs';
-import { createScreenSession, idsFor, isVisibleLoading, readScreenSnapshot, visitScreen } from './all-screens-common.mjs';
+import { closeAll, finish, openAdmin, OUT, sql, step } from './lib.mjs';
+import {
+  attachPageTracker,
+  createScreenSession,
+  readScreenSnapshot,
+  resolveScreenUrl,
+  visitScreen,
+  waitUntilSettled,
+} from './all-screens-common.mjs';
 
 const CLICKABLE_SELECTOR = 'button, [role="button"], [role="tab"], a[href], summary, input[type="button"], input[type="submit"]';
 
@@ -29,7 +38,7 @@ if (options.help) {
   process.exit(0);
 }
 
-const outDir = options.outDir || OUT;
+const outDir = OUT;
 const captureDir = path.join(outDir, 'click-capture');
 fs.mkdirSync(captureDir, { recursive: true });
 
@@ -47,6 +56,7 @@ function saveManifest() {
     finished: new Date().toISOString(),
     options: {
       only: options.only,
+      startScreen: options.startScreen,
       maxClicks: options.maxClicks,
       maxScreens: options.maxScreens,
       openTimeoutMs: options.openTimeoutMs,
@@ -114,80 +124,119 @@ async function discoverCandidates(page) {
   }, CLICKABLE_SELECTOR);
 }
 
+/**
+ * PNG 撮影時だけ画面上の個人名・秘密値・メールアドレスを一時的に伏字にし、撮影直後に元へ戻す。
+ */
+async function captureRedactedScreenshot(page, filePath, { names = [], secrets = [] }) {
+  const { secretList, nameList } = buildRedactionLists({ names, secrets });
+
+  await page.evaluate(({ nameList: nl, secretList: sl }) => {
+    const saved = [];
+    const maskText = (val) => {
+      let next = val;
+      for (const s of sl) next = next.split(s).join('<redacted>');
+      next = next
+        .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>')
+        .replace(/(clientKey|apiKey|password|token|secret)\s*[:=]\s*[^\s&;,]+/gi, '$1=<redacted>');
+      for (const n of nl) {
+        if (next.includes(n)) next = next.split(n).join('<person>');
+      }
+      return next;
+    };
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const orig = node.nodeValue;
+      if (!orig || !orig.trim()) continue;
+      const masked = maskText(orig);
+      if (masked !== orig) {
+        saved.push({ type: 'text', node, orig });
+        node.nodeValue = masked;
+      }
+    }
+    for (const input of document.querySelectorAll('input[type="password"], input[type="text"], textarea')) {
+      if (!input.value) continue;
+      const masked = input.type === 'password' ? '********' : maskText(input.value);
+      if (masked !== input.value) {
+        saved.push({ type: 'value', node: input, orig: input.value });
+        input.value = masked;
+      }
+    }
+    window.__clickCaptureSavedDom = saved;
+  }, { nameList, secretList }).catch(() => {});
+
+  let saved = false;
+  try {
+    await page.screenshot({ path: filePath });
+    saved = true;
+  } catch {
+    saved = false;
+  } finally {
+    await page.evaluate(() => {
+      for (const item of window.__clickCaptureSavedDom ?? []) {
+        if (item.type === 'text') item.node.nodeValue = item.orig;
+        else if (item.type === 'value') item.node.value = item.orig;
+      }
+      delete window.__clickCaptureSavedDom;
+    }).catch(() => {});
+  }
+  return saved;
+}
+
 async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, sanitize }) {
   const page = dev.page;
   const context = page.context();
-  const pending = new Set();
-  let last = Date.now();
   const screenErrors = [];
-  const consoleErrors = [];
-  const networkErrors = [];
-  const pageErrors = [];
   let dialogTriggered = false;
   const popups = [];
 
-  const localOrigin = dev.terminal.origin;
-  const isLocal = (u) => {
-    try { return new URL(u).origin === localOrigin; } catch { return false; }
-  };
   const safeUrlPath = (u) => {
     try { return maskPath(new URL(u).pathname); } catch { return '<invalid-url>'; }
   };
-  const done = (r) => { if (pending.delete(r)) last = Date.now(); };
 
-  const onRequest = (r) => {
-    if (!isLocal(r.url()) || ['eventsource', 'websocket'].includes(r.resourceType())) return;
-    pending.add(r);
-    last = Date.now();
-  };
-  const onRequestFailed = (r) => {
-    const pathname = (() => { try { return new URL(r.url()).pathname; } catch { return ''; } })();
-    if (cancelledByScreen(pathname, r.failure()?.errorText)) { done(r); return; }
-    done(r);
-    if (isLocal(r.url())) {
-      networkErrors.push(sanitize(`${r.method()} ${safeUrlPath(r.url())} ${r.failure()?.errorText ?? 'failed'}`, 160));
-    }
-  };
-  const onResponse = (r) => {
-    if (r.status() >= 400) {
-      networkErrors.push(sanitize(`${r.request().method()} ${safeUrlPath(r.url())} → ${r.status()}`, 160));
-    }
-  };
-  const onPageError = (e) => pageErrors.push(sanitize(String(e), 160));
-  const onConsole = (m) => {
-    if (m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/.test(m.text())) {
-      consoleErrors.push(sanitize(m.text(), 160));
-    }
-  };
+  // 押下直前に現在画面の候補と照合し、ずれ・非表示化・無効化・外部リンク化があれば誤押下を防ぐ
+  const currentCandidates = await discoverCandidates(page);
+  const matchedIndex = matchClickTarget(currentCandidates, target, dev.terminal.origin);
+  if (matchedIndex == null) {
+    const currentPath = safeUrlPath(page.url());
+    return {
+      skipped: true,
+      skipReason: '開き直し後に一致する押下対象が見つからないか状態が変わったためスキップ',
+      beforePath: currentPath,
+      afterPath: currentPath,
+      changed: false,
+      dialogTriggered: false,
+      hasError: false,
+      errors: { screen: [], console: [], network: [], page: [] },
+    };
+  }
+
+  const beforePath = safeUrlPath(page.url());
+  const beforeLen = await page.evaluate(() => document.body.innerText.length).catch(() => 0);
+
+  const tracker = attachPageTracker(page, dev.terminal.origin, {
+    formatPath: (p) => maskPath(p),
+    trackConsole: true,
+  });
   const onDialog = (d) => {
     dialogTriggered = true;
     d.dismiss().catch(() => {});
   };
   const onPopup = (p) => { popups.push(p); };
 
-  const beforePath = safeUrlPath(page.url());
-  const beforeLen = await page.evaluate(() => document.body.innerText.length).catch(() => 0);
-
-  page.on('request', onRequest);
-  page.on('requestfinished', done);
-  page.on('requestfailed', onRequestFailed);
-  page.on('response', onResponse);
-  page.on('pageerror', onPageError);
-  page.on('console', onConsole);
   page.on('dialog', onDialog);
   context.on('page', onPopup);
 
-  let clickFailedReason = null;
   try {
     const t0 = Date.now();
-    last = t0;
-    const locator = page.locator(CLICKABLE_SELECTOR).nth(target.candidateIndex);
+    tracker.resetClock(t0);
+    const locator = page.locator(CLICKABLE_SELECTOR).nth(matchedIndex);
     await locator.click({ timeout: clickTimeoutMs });
 
-    while (pending.size || Date.now() - last < settleQuietMs || (await isVisibleLoading(page))) {
-      if (Date.now() - t0 > clickTimeoutMs) break;
-      await page.waitForTimeout(100);
-    }
+    const timedOut = await waitUntilSettled(page, tracker, {
+      timeoutMs: clickTimeoutMs,
+      quietMs: settleQuietMs,
+      t0,
+    });
 
     const currentUrl = page.url();
     if (/^https?:/i.test(currentUrl)) {
@@ -201,18 +250,14 @@ async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, san
       expected: actualPath,
       actual: actualPath,
       problems: [],
+      timedOut,
     });
     for (const reason of judged) screenErrors.push(sanitize(reason, 160));
   } catch (err) {
-    clickFailedReason = sanitize(String(err?.message ?? err).split('\n')[0], 160);
+    const clickFailedReason = sanitize(String(err?.message ?? err).split('\n')[0], 160);
     screenErrors.push(`クリック失敗: ${clickFailedReason}`);
   } finally {
-    page.off('request', onRequest);
-    page.off('requestfinished', done);
-    page.off('requestfailed', onRequestFailed);
-    page.off('response', onResponse);
-    page.off('pageerror', onPageError);
-    page.off('console', onConsole);
+    tracker.detach();
     page.off('dialog', onDialog);
     context.off('page', onPopup);
     for (const p of popups) await p.close().catch(() => {});
@@ -222,12 +267,13 @@ async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, san
   const afterLen = await page.evaluate(() => document.body.innerText.length).catch(() => 0);
   const errors = {
     screen: [...new Set(screenErrors)],
-    console: [...new Set(consoleErrors)],
-    network: [...new Set(networkErrors)],
-    page: [...new Set(pageErrors)],
+    console: [...new Set(tracker.consoleErrors.map((e) => sanitize(e, 160)))],
+    network: [...new Set(tracker.networkErrors.map((e) => sanitize(e, 160)))],
+    page: [...new Set(tracker.pageErrors.map((e) => sanitize(e, 160)))],
   };
   const hasError = Object.values(errors).some((list) => list.length > 0);
   return {
+    skipped: false,
     beforePath,
     afterPath,
     changed: beforePath !== afterPath || dialogTriggered || Math.abs(afterLen - beforeLen) > 10,
@@ -252,14 +298,26 @@ const knownSecrets = [process.env.ADMIN_PASSWORD].filter(Boolean);
 
 let localBrowser;
 let localDev;
+let localAdminLoggedIn = false;
 const session = options.baseUrl
   ? null
   : createScreenSession({
+      reloginOnRedirect: true,
       onOpenDevice: (d) => {
         assertSafeTargetOrigin(d.terminal.origin);
         if (d.key) knownSecrets.push(d.key);
       },
     });
+
+async function ensureLocalAdminIfNeeded(screen) {
+  if (!screen.path.startsWith('/admin')) return true;
+  if (!process.env.ADMIN_PASSWORD) return false;
+  if (!localAdminLoggedIn || localDev.page.url().includes('/login')) {
+    await openAdmin(localDev, '/admin/clients', localDev.page.getByRole('heading', { name: 'クライアント端末' }));
+    localAdminLoggedIn = true;
+  }
+  return true;
+}
 
 try {
   if (options.baseUrl) {
@@ -269,6 +327,17 @@ try {
       viewport: { width: 1920, height: 1080 },
       locale: 'ja-JP',
       timezoneId: 'Asia/Tokyo',
+    });
+    // ローカル開発モードでも非ローカル通信をすべて遮断する
+    await context.route('**/*', (route) => {
+      const reqUrl = route.request().url();
+      if (/^(about:|data:|blob:)/i.test(reqUrl)) return route.continue();
+      try {
+        assertSafeTargetOrigin(reqUrl);
+        return route.continue();
+      } catch {
+        return route.abort('blockedbyclient');
+      }
     });
     const page = await context.newPage();
     localDev = {
@@ -305,8 +374,13 @@ try {
         continue;
       }
       try {
-        row = screen.ids ? await idsFor(dev, screen.ids) : undefined;
-        url = screen.ids?.use && !row ? null : screenUrl(screen.path, row, screen.ids?.use);
+        const authed = await ensureLocalAdminIfNeeded(screen);
+        if (!authed) {
+          skippedUnverifiable.push({ screen: screen.path, reason: 'ADMIN_PASSWORD 未設定のためローカルでは未認証' });
+          saveManifest();
+          continue;
+        }
+        ({ row, url } = await resolveScreenUrl(dev, screen));
       } catch (e) {
         broken = e;
       }
@@ -332,12 +406,15 @@ try {
     const dynamicSanitizer = createSanitizer({ names: employeeNames, secrets: knownSecrets });
 
     await step(`素材収集 ${screen.path}`, async () => {
-      if (broken) throw broken;
+      if (broken) throw new Error(dynamicSanitizer(String(broken?.message ?? broken).split('\n')[0], 160));
       const openResult = await visitScreen(dev, url, state, screen.movesTo, { timeoutMs: options.openTimeoutMs });
       screensOpened += 1;
 
       const initialRel = path.posix.join('click-capture', screenSlug, '00-initial.png');
-      await dev.page.screenshot({ path: path.join(outDir, initialRel) });
+      const initialSaved = await captureRedactedScreenshot(dev.page, path.join(outDir, initialRel), {
+        names: employeeNames,
+        secrets: knownSecrets,
+      });
       const initialPath = maskPath(new URL(dev.page.url()).pathname);
       const initialScreenErrors = openResult.reasons.map((r) => dynamicSanitizer(r, 160));
       entries.push({
@@ -346,7 +423,7 @@ try {
         index: 0,
         kind: 'initial',
         element: null,
-        image: initialRel,
+        image: initialSaved ? initialRel : null,
         beforePath: initialPath,
         afterPath: initialPath,
         changed: false,
@@ -355,10 +432,12 @@ try {
       });
       saveManifest();
 
-      if (options.maxClicks <= 0) return;
+      // 初期表示で別画面へ遷移していた場合は誤った画面を押さない
+      const deviatedInitial = openResult.reasons.some((r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'));
+      if (options.maxClicks <= 0 || deviatedInitial) return;
 
       const candidates = await discoverCandidates(dev.page);
-      const targets = pickClickTargets(candidates, options.maxClicks);
+      const targets = pickClickTargets(candidates, options.maxClicks, dev.terminal.origin);
       console.log(`     ${screen.path}: 押下対象 ${targets.length} 件(候補 ${candidates.length} 件)`);
 
       for (let idx = 0; idx < targets.length; idx += 1) {
@@ -369,13 +448,21 @@ try {
           settleQuietMs: options.settleQuietMs,
           sanitize: dynamicSanitizer,
         });
-        const imgName = `${String(idx + 1).padStart(2, '0')}-${slugifySegment(target.role, 'el')}-${idx + 1}.png`;
-        const imgRel = path.posix.join('click-capture', screenSlug, imgName);
-        let screenshotSaved = false;
-        await dev.page.screenshot({ path: path.join(outDir, imgRel) }).then(() => { screenshotSaved = true; }).catch(() => {});
+
+        let imgRel = null;
+        if (!outcome.skipped) {
+          const imgName = `${String(idx + 1).padStart(2, '0')}-${slugifySegment(target.role, 'el')}-${idx + 1}.png`;
+          const candidateRel = path.posix.join('click-capture', screenSlug, imgName);
+          const screenshotSaved = await captureRedactedScreenshot(dev.page, path.join(outDir, candidateRel), {
+            names: employeeNames,
+            secrets: knownSecrets,
+          });
+          if (screenshotSaved) imgRel = candidateRel;
+        }
 
         if (screen.path.startsWith('/admin') && outcome.afterPath === '/login') {
-          session?.resetAdminLogin();
+          if (session) session.resetAdminLogin();
+          else localAdminLoggedIn = false;
         }
 
         entries.push({
@@ -384,10 +471,11 @@ try {
           index: idx + 1,
           kind: 'click',
           element: { tag: target.tag, role: target.role, label: cleanLabel },
-          image: screenshotSaved ? imgRel : null,
+          image: imgRel,
           beforePath: outcome.beforePath,
           afterPath: outcome.afterPath,
           changed: outcome.changed,
+          ...(outcome.skipped ? { skipped: true, skipReason: outcome.skipReason } : {}),
           hasError: outcome.hasError,
           errors: outcome.errors,
         });
@@ -396,7 +484,15 @@ try {
         // 押すたびに元の画面を開き直す(組み合わせを増やさない)
         if (idx < targets.length - 1) {
           if (session) await session.ensureAdminIfNeeded(screen);
-          await visitScreen(dev, url, state, screen.movesTo, { timeoutMs: options.openTimeoutMs });
+          else await ensureLocalAdminIfNeeded(screen);
+          const reopenResult = await visitScreen(dev, url, state, screen.movesTo, { timeoutMs: options.openTimeoutMs });
+          const deviatedReopen = reopenResult.reasons.some(
+            (r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'),
+          );
+          if (deviatedReopen) {
+            console.log(`     ${screen.path}: 開き直しで別画面へ遷移したため残りの押下を中断`);
+            break;
+          }
         }
       }
     });

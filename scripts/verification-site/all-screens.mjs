@@ -85,6 +85,13 @@ export const SITE_CANNOT = {
   '/kiosk/assembly/procedure-documents/:documentId/edit': '要領書の添削を切ってある',
 };
 
+export const DEFAULT_OPEN_TIMEOUT_MS = 30_000;
+
+/** 道の絞り込み(指定が空なら全画面、指定があれば部分一致) */
+export function filterScreens(screens, only = []) {
+  return screens.filter((s) => !only.length || only.some((o) => s.path.includes(o)));
+}
+
 /** 結果を、不合格と「検証場では確かめられない」に分ける */
 export function splitFailures(results, cannot = SITE_CANNOT) {
   return { failed: results.filter((r) => r.reasons.length && !cannot[r.screen]), unverifiable: results.filter((r) => cannot[r.screen]) };

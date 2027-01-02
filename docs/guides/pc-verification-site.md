@@ -35,7 +35,7 @@ scripts/verification-site/site.sh run assembly-editor-review E1 E3   # 要領書
 scripts/verification-site/site.sh run admin-review A1 A4          # 管理画面の点検(夜の取り込み・件名・端末の型番・週次サマリーの PDF)
 scripts/verification-site/site.sh run viewer-tablet-review V1 V4    # 閲覧タブレットの自主検査・検査図面の点検(V11 は PW=<操作時パスワード> も付ける)
 scripts/verification-site/site.sh run all-screens-review          # 全画面を開くだけの点検。エラー表示・通信の失敗・白い画面・画面の足し忘れ(行き先は all-screens.mjs)が1つでもあれば不合格。秒と通信の回数は screens.json。DGX・カメラ・切ってある機能を使う画面は、確かめられない画面として名前を出して合否に数えない
-scripts/verification-site/site.sh run all-screens-click-capture --max-screens 3 --max-clicks 5  # 3段目の下ごしらえ(AI なし・トークン消費 0)。各画面のボタン等を1回ずつ押し、押すたびに画面を開き直して PNG と記録(click-capture/manifest.json。秘密値・個人名は伏字)を保存する。道の絞り込み(--only や位置引数)と上限(--max-clicks / --max-screens)で試し実行を1分以内に収められる。安全ガードにより検証場(127.0.0.1)またはローカル開発環境(--base-url で localhost / 127.0.0.1 / ::1)以外では起動時に拒否して止める
+scripts/verification-site/site.sh run all-screens-click-capture --max-screens 3 --max-clicks 5  # 3段目の下ごしらえ(AI なし・トークン消費 0)。各画面のボタン等を1回ずつ押し、押すたびに画面を開き直して PNG と記録(click-capture/manifest.json。秘密値・個人名は伏字)を OUT_DIR(既定 /out)へ保存する。道の絞り込み(--only や位置引数)と上限・分割(--start-screen / --max-screens / --max-clicks)で試し実行(1分以内)や20分上限内の分割収集ができる。安全ガードにより検証場(127.0.0.1)またはローカル開発環境(--base-url で localhost / 127.0.0.1 / ::1)以外では起動時に拒否して止める
 scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
 scripts/verification-site/site.sh --site 2 run import-overlap  # 取り込みの最中に製番ボードの操作を重ね、DB の鍵の数を見張る(下の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)

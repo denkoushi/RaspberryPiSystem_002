@@ -1,16 +1,17 @@
 // 「全画面クリック素材収集」の純粋ロジック(ブラウザを使わない部分)。
 // 実行本体は scenarios/all-screens-click-capture.mjs。
 import { createHash } from 'node:crypto';
+import { DEFAULT_OPEN_TIMEOUT_MS, filterScreens } from './all-screens.mjs';
 
 export const DEFAULT_OPTIONS = Object.freeze({
   only: [],
+  startScreen: 1,
   maxClicks: 10,
   maxScreens: null,
-  openTimeoutMs: 30_000,
+  openTimeoutMs: DEFAULT_OPEN_TIMEOUT_MS,
   clickTimeoutMs: 5_000,
   settleQuietMs: 600,
   baseUrl: null,
-  outDir: null,
   help: false,
 });
 
@@ -18,7 +19,7 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 
 /**
  * 安全ガード: 検証場(127.0.0.1)またはローカル開発環境(localhost / ::1)のみ許可する。
- * 本番 Pi5(LAN/Tailscale IP、.local、外部ホスト等)は起動時に拒否して止める。
+ * 本番 Pi5(LAN/Tailscale IP、.local、外部ホスト、認証情報付き URL 等)は起動時に拒否して止める。
  */
 export function assertSafeTargetOrigin(rawUrl) {
   if (typeof rawUrl !== 'string' || !rawUrl.trim()) {
@@ -32,6 +33,9 @@ export function assertSafeTargetOrigin(rawUrl) {
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
     throw new Error(`安全ガード: http/https 以外の接続先は拒否します: ${parsed.protocol}`);
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('安全ガード: 認証情報を含む URL は拒否します');
   }
   const host = parsed.hostname.toLowerCase();
   if (!LOOPBACK_HOSTS.has(host)) {
@@ -58,7 +62,6 @@ export function parseCliArgs(argv = [], env = {}) {
     ...DEFAULT_OPTIONS,
     only: [],
     baseUrl: env.CLICK_CAPTURE_BASE_URL?.trim() || null,
-    outDir: env.OUT_DIR?.trim() || null,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -76,6 +79,10 @@ export function parseCliArgs(argv = [], env = {}) {
       for (const part of nextValue('--only').split(',').map((s) => s.trim()).filter(Boolean)) opts.only.push(part);
     } else if (arg.startsWith('--only=')) {
       for (const part of arg.slice('--only='.length).split(',').map((s) => s.trim()).filter(Boolean)) opts.only.push(part);
+    } else if (arg === '--start-screen') {
+      opts.startScreen = parseNonNegativeInt(nextValue('--start-screen'), '--start-screen', 1);
+    } else if (arg.startsWith('--start-screen=')) {
+      opts.startScreen = parseNonNegativeInt(arg.slice('--start-screen='.length), '--start-screen', 1);
     } else if (arg === '--max-clicks') {
       opts.maxClicks = parseNonNegativeInt(nextValue('--max-clicks'), '--max-clicks', 0);
     } else if (arg.startsWith('--max-clicks=')) {
@@ -96,10 +103,6 @@ export function parseCliArgs(argv = [], env = {}) {
       opts.baseUrl = nextValue('--base-url').trim();
     } else if (arg.startsWith('--base-url=')) {
       opts.baseUrl = arg.slice('--base-url='.length).trim();
-    } else if (arg === '--out') {
-      opts.outDir = nextValue('--out').trim();
-    } else if (arg.startsWith('--out=')) {
-      opts.outDir = arg.slice('--out='.length).trim();
     } else if (arg.startsWith('-')) {
       throw new Error(`不明なオプションです: ${arg}`);
     } else if (arg.trim()) {
@@ -113,20 +116,18 @@ export function parseCliArgs(argv = [], env = {}) {
   return opts;
 }
 
-export function selectTargetScreens(screens, { only = [], maxScreens = null } = {}) {
-  const filtered = screens.filter((s) => !only.length || only.some((pattern) => s.path.includes(pattern)));
-  return maxScreens == null ? filtered : filtered.slice(0, maxScreens);
+export function selectTargetScreens(screens, { only = [], startScreen = 1, maxScreens = null } = {}) {
+  const filtered = filterScreens(screens, only);
+  const startIdx = Math.max(0, startScreen - 1);
+  return maxScreens == null ? filtered.slice(startIdx) : filtered.slice(startIdx, startIdx + maxScreens);
 }
 
 function escapeRegExp(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/**
- * 秘密の値・個人名を JSON/ログに出さないためのサニタイザ。
- * DB から読んだ社員名一覧(任意)と、パターンベースの伏字化を組み合わせる。
- */
-export function createSanitizer({ names = [], secrets = [] } = {}) {
+/** 伏字対象リスト(秘密値・社員名とその空白除去版)を長い順に正規化する */
+export function buildRedactionLists({ names = [], secrets = [] } = {}) {
   const secretList = [...new Set(secrets.filter((s) => typeof s === 'string' && s.length >= 4))]
     .sort((a, b) => b.length - a.length);
 
@@ -139,6 +140,15 @@ export function createSanitizer({ names = [], secrets = [] } = {}) {
     if (compact.length >= 2) nameSet.add(compact);
   }
   const nameList = [...nameSet].sort((a, b) => b.length - a.length);
+  return { secretList, nameList };
+}
+
+/**
+ * 秘密の値・個人名を JSON/ログに出さないためのサニタイザ。
+ * DB から読んだ社員名一覧(任意)と、パターンベースの伏字化を組み合わせる。
+ */
+export function createSanitizer({ names = [], secrets = [] } = {}) {
+  const { secretList, nameList } = buildRedactionLists({ names, secrets });
   const nameRegex = nameList.length
     ? new RegExp(nameList.map(escapeRegExp).join('|'), 'g')
     : null;
@@ -152,8 +162,9 @@ export function createSanitizer({ names = [], secrets = [] } = {}) {
       text = text.split(secret).join('<redacted>');
     }
     text = text
-      .replace(/\b(clientKey|apiKey|api_key|password|passwd|secret|token|authorization)\s*[:=]\s*[^\s&;,]+/gi, '$1=<redacted>')
-      .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, 'Bearer <redacted>')
+      .replace(/\b(clientKey|apiKey|api_key|password|passwd|secret|token|authorization|cookie)\s*[:=]\s*[^\s&;,]+/gi, '$1=<redacted>')
+      .replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/-]+=*/gi, '$1 <redacted>')
+      .replace(/\bclient-key-[A-Za-z0-9_-]+\b/gi, '<redacted>')
       .replace(/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g, '<redacted>')
       .replace(/\b[A-Fa-f0-9]{32,}\b/g, '<redacted>')
       .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, '<email>')
@@ -184,59 +195,92 @@ export function slugifySegment(text, fallback = 'item') {
   return `${fallback}-${hash}`;
 }
 
-function isSafeHref(href) {
+/**
+ * href が安全な同一ローカル遷移かを検証する。
+ * プロトコル相対(//example.com)・バックスラッシュ(\\example.com)・mailto/tel/javascript/data/外部ホストは拒否する。
+ */
+export function isSafeHref(href, baseOrigin = 'http://127.0.0.1') {
   if (!href) return true;
   const trimmed = String(href).trim();
-  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('/')) return true;
-  if (/^(mailto:|tel:|javascript:)/i.test(trimmed)) return false;
+  if (!trimmed || trimmed.startsWith('#')) return true;
+  if (trimmed.startsWith('//') || trimmed.startsWith('\\\\')) return false;
+  if (/^(mailto:|tel:|javascript:|data:|blob:|file:)/i.test(trimmed)) return false;
   try {
-    assertSafeTargetOrigin(trimmed);
+    const resolved = new URL(trimmed, baseOrigin);
+    assertSafeTargetOrigin(resolved.href);
     return true;
   } catch {
     return false;
   }
 }
 
+const normalizeCandidate = (c) => ({
+  candidateIndex: c.candidateIndex,
+  tag: String(c.tag ?? '').toLowerCase(),
+  role: String(c.role ?? c.tag ?? '').toLowerCase(),
+  label: String(c.label ?? '').replace(/\s+/g, ' ').trim(),
+  href: String(c.href ?? '').trim(),
+});
+
 /**
  * 画面上の候補要素から、1回ずつ押す対象を最大 maxClicks 件選ぶ。
  * - 非表示・無効・外部リンクは除外
  * - 同じ (tag, role, label) の繰り返し(表の各行ボタン等)は最初の1件だけを採用
  */
-export function pickClickTargets(candidates, maxClicks = DEFAULT_OPTIONS.maxClicks) {
+export function pickClickTargets(candidates, maxClicks = DEFAULT_OPTIONS.maxClicks, baseOrigin = 'http://127.0.0.1') {
   if (!maxClicks || maxClicks <= 0) return [];
   const picked = [];
   const seenLabels = new Set();
 
   for (const c of candidates) {
     if (!c || !c.visible || c.disabled) continue;
-    if (!isSafeHref(c.href)) continue;
-    const tag = String(c.tag ?? '').toLowerCase();
-    const role = String(c.role ?? '').toLowerCase();
-    const label = String(c.label ?? '').replace(/\s+/g, ' ').trim();
-    if (label) {
-      const dedupeKey = `${tag}|${role}|${label}`;
+    if (!isSafeHref(c.href, baseOrigin)) continue;
+    const norm = normalizeCandidate(c);
+    if (norm.label) {
+      const dedupeKey = `${norm.tag}|${norm.role}|${norm.label}`;
       if (seenLabels.has(dedupeKey)) continue;
       seenLabels.add(dedupeKey);
     }
-    picked.push({
-      candidateIndex: c.candidateIndex,
-      tag,
-      role: role || tag,
-      label,
-    });
+    picked.push(norm);
     if (picked.length >= maxClicks) break;
   }
   return picked;
 }
 
+/**
+ * 押下直前に現在の画面候補と対象要素を照合し、安全な一致要素の candidateIndex を返す。
+ * 順番ずれ・要素消滅・非表示化・無効化・外部リンク化があれば null を返し誤押下を防ぐ。
+ */
+export function matchClickTarget(currentCandidates, target, baseOrigin = 'http://127.0.0.1') {
+  const isSame = (c) => {
+    if (!c || !c.visible || c.disabled) return false;
+    if (!isSafeHref(c.href, baseOrigin)) return false;
+    const norm = normalizeCandidate(c);
+    return (
+      norm.tag === target.tag &&
+      norm.role === target.role &&
+      norm.label === target.label &&
+      norm.href === (target.href ?? '')
+    );
+  };
+  const atIndex = currentCandidates.find((c) => c?.candidateIndex === target.candidateIndex);
+  if (atIndex && isSame(atIndex)) return atIndex.candidateIndex;
+  // ラベルが空の要素は位置が変わると別要素と区別できないため、元の順番のみ許可する
+  if (!target.label) return null;
+  const fallback = currentCandidates.find(isSame);
+  return fallback ? fallback.candidateIndex : null;
+}
+
 export function summarizeCapture(entries, { screensTargeted = 0, screensOpened = 0, screensSkippedNoData = 0 } = {}) {
   const clicks = entries.filter((e) => e.kind === 'click');
+  const attempted = clicks.filter((e) => !e.skipped);
   return {
     screensTargeted,
     screensOpened,
     screensSkippedNoData,
-    clicksAttempted: clicks.length,
-    clicksWithErrors: clicks.filter((e) => e.hasError).length,
+    clicksAttempted: attempted.length,
+    clicksSkipped: clicks.length - attempted.length,
+    clicksWithErrors: attempted.filter((e) => e.hasError).length,
     imagesSaved: entries.filter((e) => Boolean(e.image)).length,
   };
 }
@@ -245,11 +289,12 @@ export function formatUsage() {
   return [
     '使い方: site.sh [--site N] run all-screens-click-capture [オプション] [道の絞り込み…]',
     '  --only <文字>            対象画面の絞り込み(カンマ区切り・複数指定可。位置引数も同じ)',
+    '  --start-screen <N>       開始する画面番号(1始まり。20分上限で分割実行する用、既定: 1)',
     '  --max-clicks <N>         1画面あたりの最大クリック数(既定: 10、0 で初期表示のみ)',
-    '  --max-screens <N>        対象画面の最大数(試し実行用。既定: 全対象)',
+    '  --max-screens <N>        対象画面の最大数(試し実行・分割実行用。既定: 全対象)',
     '  --open-timeout-ms <N>    画面を開く待機上限ミリ秒(既定: 30000)',
     '  --click-timeout-ms <N>   1クリックあたりの上限ミリ秒(既定: 5000)',
     '  --base-url <URL>         ローカル開発環境向け URL(127.0.0.1 / localhost / ::1 のみ許可)',
-    '  --out <dir>              保存先ディレクトリ(既定: OUT_DIR または /out)',
+    '  保存先: 環境変数 OUT_DIR(既定: /out) の click-capture/ 以下',
   ].join('\n');
 }
