@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { DEFAULT_APP, readRoutes } from './coverage.mjs';
+import { compareScreens, judge, SCREENS, screenUrl } from './all-screens.mjs';
+
+const ok = { expected: '/a', actual: '/a', text: '在庫', mainBlank: false, media: 1, alerts: [], problems: [] };
+
+test('今の App.tsx の画面は全部、行き先の表にある(余りも無い)', () => {
+  assert.deepEqual(compareScreens(readRoutes(DEFAULT_APP)), { missing: [], stale: [] });
+  assert.equal(new Set(SCREENS.map((s) => s.path)).size, SCREENS.length);
+});
+
+test('画面の足し忘れを見つける', () => {
+  assert.deepEqual(compareScreens([{ path: '/new', kind: 'screen' }, { path: '/old', kind: 'redirect' }], []).missing, ['/new']);
+});
+
+test('道を埋める', () => {
+  assert.equal(screenUrl('/x/:id/edit', { id: 'a b' }), '/x/a%20b/edit');
+  assert.equal(screenUrl('/x/:id/edit'), null);
+  assert.equal(screenUrl('/x/editor/:id?'), '/x/editor');
+  assert.equal(screenUrl('/x', { a: '1', b: null }, 'query'), '/x?a=1');
+});
+
+test('合格と不合格', () => {
+  assert.deepEqual(judge(ok), []);
+  for (const bad of [
+    { actual: '/login' },
+    { text: ' ', media: 0 },
+    { mainBlank: true },
+    { alerts: ['保存できません'] },
+    { text: '一覧の取得に失敗しました' },
+    { problems: ['通信の失敗: GET /api/x → 500'] },
+    { timedOut: '読み込み中のまま' },
+  ]) assert.equal(judge({ ...ok, ...bad }).length, 1, JSON.stringify(bad));
+});

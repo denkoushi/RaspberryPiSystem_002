@@ -34,6 +34,7 @@ scripts/verification-site/site.sh run planning-board-review B6 B8s  # 製番ボ�
 scripts/verification-site/site.sh run assembly-editor-review E1 E3   # 要領書の編集の点検(写真2回置き・感想・台紙の縦横・下書き・工程バッジ)
 scripts/verification-site/site.sh run admin-review A1 A4          # 管理画面の点検(夜の取り込み・件名・端末の型番・週次サマリーの PDF)
 scripts/verification-site/site.sh run viewer-tablet-review V1 V4    # 閲覧タブレットの自主検査・検査図面の点検(V11 は PW=<操作時パスワード> も付ける)
+scripts/verification-site/site.sh run all-screens-review          # 全画面を開くだけの点検。エラー表示・通信の失敗・白い画面・画面の足し忘れ(行き先は all-screens.mjs)が1つでもあれば不合格。秒と通信の回数は screens.json
 scripts/verification-site/site.sh run --pace=home pace   # 速さを実機に合わせた設定で、4つの画面を開く秒を測る(次の節)
 scripts/verification-site/site.sh --site 2 run import-overlap  # 取り込みの最中に製番ボードの操作を重ね、DB の鍵の数を見張る(下の節)
 scripts/verification-site/site.sh memory             # 開きっぱなしの2台のメモリの記録(5分ごと)

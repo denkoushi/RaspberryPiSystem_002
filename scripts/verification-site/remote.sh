@@ -864,6 +864,9 @@ cmd_run() {
     echo "[kenshoba] !!!! 動いている版が state.json と違うため、site.json を残しません(up をやり直してください)"
   fi
   cp -r "$BIN" "$out/bin" # 流している間に別の命令(10分おきの follow など)が bin を入れ替えても、変わらないように
+  # all-screens-review は、試す版の画面の一覧(App.tsx)を読む。箱の中の /apps/web/src になる
+  git -C "$K/repo.git" archive "$S_SHA" apps/web/src | tar -x -C "$out" || echo "[kenshoba] 画面の一覧(apps/web/src)を取り出せませんでした"
+  mkdir -p "$out/apps"
   before=$(run_health '')
   since=$(date -Iseconds)
   ensure_secrets
@@ -883,7 +886,8 @@ cmd_run() {
   fi
   junban karui -n "検証場:$base" -t 20 \
     podman run --rm --pod $POD --name "$P-run-$base-$stamp" "${LOG_OPTS[@]}" --init --memory 10g --memory-swap 10g \
-    -v "$out/bin:/pw/k:ro" -v "$out:/out" -v "$SK/profiles:/profiles" -e OUT_DIR=/out --env-file "$SK/run.env" ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+    -v "$out/bin:/pw/k:ro" -v "$out/apps:/apps:ro" -v "$out:/out" -v "$SK/profiles:/profiles" -e OUT_DIR=/out --env-file "$SK/run.env" ${pace:+-e "PACE=$pace"} -w /pw/k "$BROWSER_IMAGE" node "$script" "$@" || rc=$?
+  rm -rf "${out:?}/apps"
   podman rm -f --ignore "$P-run-$base-$stamp" >/dev/null 2>&1 || true # 20分で打ち切っても箱は動き続け、次の台本と端末役の口がぶつかる
   [[ $rc != 124 && $rc != 137 ]] || echo "[kenshoba] 20分の上限で打ち切りました(終了 $rc)。番号を分けて流してください"
   # 落ちても自動で始め直すので、台本だけでは気づけない。台本が合格でも不合格にする
