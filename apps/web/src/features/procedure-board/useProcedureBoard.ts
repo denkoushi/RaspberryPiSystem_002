@@ -16,7 +16,7 @@ type Job = { id: string; change?: BoardChange; run?: (board: BoardResponse) => P
 // One session per route. All writes (including display events and AI decisions) use this queue.
 function createSession(procedureId: string, refreshProposals: (proposalId?: string) => Promise<FormatProposal | undefined>) {
   let state: State = { pending: 0, forbidden: false, busy: false, stopped: false };
-  let active = true; let generation = 0; let running = false; let timer: ReturnType<typeof setTimeout> | undefined;
+  let active = true; let generation = 0; let running = false; let inFlight = false; let timer: ReturnType<typeof setTimeout> | undefined;
   let deferred: Suggestions | undefined; let work: Work | undefined; let retryMs = 0; let retryAt = 0;
   const jobs: Job[] = []; const listeners = new Set<() => void>(); const shown = new Set<string>();
   const publish = (patch: Partial<State>) => {
@@ -35,6 +35,41 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
   const readError = (error: unknown) => {
     if (httpStatus(error) === 403) void fail(error);
   };
+  const scheduleBackoff = () => {
+    retryMs = Math.min(retryMs ? retryMs * 2 : 1000, 30000);
+    retryAt = Date.now() + retryMs;
+    schedule();
+  };
+  const removeJob = (target: Job) => {
+    const index = jobs.indexOf(target);
+    if (index >= 0) jobs.splice(index, 1);
+  };
+  const hasPendingMutation = () => jobs.some(queued => queued.change || queued.run);
+  const hasPendingWorkJob = (workId: string, startIndex = 0) =>
+    jobs.some((queued, index) => index >= startIndex && queued.work?.workId === workId);
+  const mergeWorkEvent = (event: BoardEvent, prior: { completed: boolean; activeMs: number }): BoardEvent => ({
+    ...event,
+    id: crypto.randomUUID(),
+    payload: {
+      ...event.payload,
+      activeMs: Math.max(prior.activeMs, Number(event.payload.activeMs)),
+      completed: prior.completed || event.payload.completed === true,
+    },
+  });
+  const deferWorkConflict = (job: Job, workEvents: BoardEvent[]): 'continue' | 'break' | null => {
+    if (hasPendingMutation()) {
+      removeJob(job); retryMs = 0; retryAt = 0;
+      publish({ error: undefined });
+      reenqueueWork(workEvents);
+      return 'continue';
+    }
+    if (state.busy) {
+      retryMs = 0; retryAt = 0;
+      publish({ error: undefined });
+      return 'break';
+    }
+    return null;
+  };
   async function flush() {
     clearTimeout(timer);
     if (running || state.stopped || !state.board || !active) return;
@@ -42,6 +77,25 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
     try {
       while (jobs.length && !state.stopped && active) {
         const job = jobs[0]; const before = state.board!;
+        if (job.events) {
+          const merged: BoardEvent[] = [];
+          for (const event of job.events) {
+            if (event.type !== 'material_work') { merged.push(event); continue; }
+            const workId = String(event.payload.workId);
+            if (hasPendingWorkJob(workId, 1)) continue;
+            const trailing = stripPendingWork(workId, 1);
+            const completed = trailing.completed || event.payload.completed === true;
+            let liveMs = trailing.activeMs;
+            if (!completed && work?.workId === workId && !work.completed) {
+              tickWork(work);
+              liveMs = Math.max(liveMs, Math.floor(work.activeMs));
+            }
+            const changed = trailing.found || liveMs > Number(event.payload.activeMs);
+            merged.push(changed ? mergeWorkEvent(event, { completed, activeMs: liveMs }) : event);
+          }
+          if (!merged.length) { removeJob(job); publish({}); continue; }
+          job.events = merged;
+        }
         job.attempted = true;
         try {
           const change = job.change?.(before.layout);
@@ -49,11 +103,15 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             tickWork(job.work);
             change.event.payload = { ...change.event.payload, materialId: job.work.materialId, workId: job.work.workId, activeMs: Math.floor(job.work.activeMs) };
           }
+          inFlight = true;
           const result = job.events ? (await procedureBoardApi.events(procedureId, before.version, job.events), undefined) : change ? await procedureBoardApi.save(procedureId, before.version, change.layout, { ...change.event, id: job.id })
             : await job.run!(before);
+          inFlight = false;
           if (!active) break;
-          jobs.shift(); retryMs = 0; retryAt = 0;
-          if (job.work) { tickWork(job.work); job.work.completed = true; recordWork(job.work); }
+          removeJob(job); retryMs = 0; retryAt = 0;
+          if (job.work && !hasPendingWorkJob(job.work.workId)) {
+            tickWork(job.work); job.work.completed = true; recordWork(job.work);
+          }
           if (result) {
             // Reapply edits made while the request was in flight; never replace them with a late response.
             let draft = result.layout;
@@ -61,11 +119,13 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             publish({ board: result, draft: JSON.stringify(draft) === JSON.stringify(state.draft) ? state.draft : draft, error: undefined });
           } else publish({ error: undefined });
         } catch (error) {
+          inFlight = false;
           if (!active) break;
           const status = httpStatus(error);
-          const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code;
+          const data = (error as { response?: { data?: { code?: string; errorCode?: string } } })?.response?.data;
+          const code = data?.errorCode ?? data?.code;
           if (status === 409 && code === 'PROCEDURE_BOARD_SUGGESTION_STALE') {
-            jobs.shift(); retryMs = 0; retryAt = 0;
+            removeJob(job); retryMs = 0; retryAt = 0;
             publish({ suggestions: undefined });
             try {
               const format = await refreshProposals(state.format?.proposalId);
@@ -73,16 +133,55 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
             } catch (refreshError) { readError(refreshError); }
             continue;
           }
+          if (job.events && status === 409) {
+            const workEvents = job.events.filter(event => event.type === 'material_work');
+            if (!workEvents.length) {
+              removeJob(job); retryMs = 0; retryAt = 0;
+              publish({ error: undefined });
+              if (!state.busy && !hasPendingMutation()) {
+                try {
+                  const latest = await procedureBoardApi.get(procedureId);
+                  if (active && !state.stopped && !state.busy && !hasPendingMutation() && latest.version > state.board!.version) {
+                    publish({ board: latest, draft: latest.layout });
+                  }
+                } catch (refreshError) { readError(refreshError); }
+              }
+              continue;
+            }
+            job.events = workEvents;
+            const beforeGet = deferWorkConflict(job, workEvents);
+            if (beforeGet === 'continue') continue;
+            if (beforeGet === 'break') break;
+            try {
+              inFlight = true;
+              const latest = await procedureBoardApi.get(procedureId);
+              inFlight = false;
+              if (!active || state.stopped) break;
+              const afterGet = deferWorkConflict(job, workEvents);
+              if (afterGet === 'continue') continue;
+              if (afterGet === 'break') break;
+              removeJob(job); retryMs = 0; retryAt = 0;
+              if (latest.version > state.board!.version) {
+                publish({ board: latest, draft: latest.layout, error: undefined });
+                reenqueueWork(workEvents);
+              } else publish({ error: undefined });
+              continue;
+            } catch (refreshError) {
+              inFlight = false;
+              if (httpStatus(refreshError) === 403) { await fail(refreshError); break; }
+              scheduleBackoff();
+              break;
+            }
+          }
           if (status === undefined || status >= 500) {
-            retryMs = Math.min(retryMs ? retryMs * 2 : 1000, 30000);
-            retryAt = Date.now() + retryMs;
             publish({ error: '保存できませんでした。下書きは保持しています。' });
-            schedule();
+            scheduleBackoff();
           } else await fail(error);
           break;
         }
       }
     } finally {
+      inFlight = false;
       running = false;
       if (!state.busy && !jobs.length && deferred) { const next = deferred; deferred = undefined; void receive(next); }
     }
@@ -123,9 +222,39 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
     if (document.visibilityState !== 'hidden') value.activeMs = Math.min(86400000, value.activeMs + Math.max(0, Math.min(now, value.activity + 60000) - value.tick));
     value.tick = now;
   }
+  function stripPendingWork(workId: string, startIndex = inFlight ? 1 : 0): { found: boolean; completed: boolean; activeMs: number } {
+    let found = false;
+    let completed = false;
+    let activeMs = 0;
+    for (let i = jobs.length - 1; i >= startIndex; i--) {
+      const queued = jobs[i];
+      if (!queued.events) continue;
+      const kept: BoardEvent[] = [];
+      for (const event of queued.events) {
+        if (event.type === 'material_work' && event.payload.workId === workId) {
+          found = true;
+          if (event.payload.completed === true) completed = true;
+          if (typeof event.payload.activeMs === 'number') activeMs = Math.max(activeMs, event.payload.activeMs);
+        } else kept.push(event);
+      }
+      if (kept.length === 0) jobs.splice(i, 1);
+      else queued.events = kept;
+    }
+    return { found, completed, activeMs };
+  }
+  function reenqueueWork(events: BoardEvent[]) {
+    for (const event of events) {
+      const workId = String(event.payload.workId);
+      if (hasPendingWorkJob(workId)) continue;
+      append([mergeWorkEvent(event, stripPendingWork(workId))]);
+    }
+  }
   function recordWork(value: Work) {
-    append([{ id: crypto.randomUUID(), type: 'material_work', payload: { materialId: value.materialId, workId: value.workId,
-      activeMs: Math.floor(value.activeMs), completed: value.completed } }]);
+    if (hasPendingWorkJob(value.workId)) return;
+    const event: BoardEvent = { id: crypto.randomUUID(), type: 'material_work', payload: {
+      materialId: value.materialId, workId: value.workId, activeMs: Math.floor(value.activeMs), completed: value.completed,
+    } };
+    append([mergeWorkEvent(event, stripPendingWork(value.workId))]);
   }
   function touch(materialId?: string) {
     if (state.forbidden || state.stopped) return;
@@ -162,6 +291,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
         const id = next.event.payload.itemId;
         const material = boardItems(next.layout).find(entry => entry.item.itemId === id)?.item ?? boardItems(state.draft).find(entry => entry.item.itemId === id)?.item;
         const operationWork = material?.kind === 'material' && !['item_duplicated', 'text_created'].includes(next.event.type) && work?.materialId === material.materialId ? work : undefined;
+        if (operationWork) stripPendingWork(operationWork.workId);
         const previous = jobs[jobs.length - 1];
         // Only same-item text edits / same-row widths may share a PUT under the single-event API.
         if (mergeKey && !previous?.attempted && previous?.change &&
@@ -173,7 +303,10 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
     },
     busy: (busy: boolean) => {
       publish({ busy });
-      if (!busy && deferred) { const next = deferred; deferred = undefined; void receive(next); }
+      if (!busy) {
+        if (jobs.length) schedule();
+        if (deferred) { const next = deferred; deferred = undefined; void receive(next); }
+      }
     },
     receive,
     decide: (setId: string, decision: Decision) => {
@@ -182,6 +315,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
       show(decision.proposalId);
       const materialId = state.suggestions.current?.placements.find(proposal => proposal.id === decision.proposalId)?.materialId;
       const operationWork = materialId && work?.materialId === materialId ? work : undefined;
+      if (operationWork) stripPendingWork(operationWork.workId);
       const id = crypto.randomUUID();
       enqueue({ id, work: operationWork, run: board => {
         if (operationWork) tickWork(operationWork);

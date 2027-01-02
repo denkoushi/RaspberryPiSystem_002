@@ -6,7 +6,7 @@ import { ApiError } from '../../lib/errors.js';
 
 import { knowledgeSourceSchema } from './knowledge-source.js';
 import { emptyLayout, layoutSchema, placeItem, type BoardLayout } from './procedure-board-layout.js';
-import { isPageOperation, remapPageDecisions, boardConflict, boardItems, decisionsSchema, emptyDecisions, invalidBoard, same, validateLayoutEvent, suggestionStale, type PlacementDecision, type FormatDecision, type BoardEvent } from './procedure-board.service.js';
+import { MAX_WORK_ACTIVE_MS, isPageOperation, remapPageDecisions, boardConflict, boardItems, decisionsSchema, emptyDecisions, invalidBoard, same, validateLayoutEvent, suggestionStale, type PlacementDecision, type FormatDecision, type BoardEvent } from './procedure-board.service.js';
 import { applyFormatResult, boardAiKindSchema, boardAiStateSchema, validateFormatResult, validatePlacementResult, type BoardAiInput } from './procedure-board-inference.js';
 import { cumulativeStats, weeklyMetrics, type RecordedBoardEvent } from './procedure-board-metrics.js';
 import { toInputJson as asJson } from '../../lib/prisma-json.js';
@@ -110,7 +110,7 @@ export class PrismaProcedureBoardRepository {
     const weekStart = board.trialStartedAt ? board.trialStartedAt.getTime() + Math.floor((now.getTime() - board.trialStartedAt.getTime()) / 604800000) * 604800000 : 0;
     const priorPayload = last?.payload as Record<string, unknown> | undefined;
     const sameWeek = last && last.occurredAt.getTime() >= weekStart;
-    const elapsed = last ? now.getTime() - Math.max(last.occurredAt.getTime(), weekStart) : Math.min(60000, now.getTime() - weekStart);
+    const elapsed = last ? now.getTime() - Math.max(last.occurredAt.getTime(), weekStart) : Math.min(MAX_WORK_ACTIVE_MS, now.getTime() - weekStart);
     const priorMs = sameWeek ? Number(priorPayload?.activeMs ?? 0) : 0;
     if (activeMs === undefined || activeMs < priorMs || activeMs - priorMs > elapsed + 1000) invalidBoard('作業時間が受信間隔と一致しません');
   }
@@ -313,7 +313,7 @@ export class PrismaProcedureBoardRepository {
       const prior = await this.board(tx, procedureId);
       await tx.$queryRaw`SELECT "id" FROM "KnowledgeProcedureBoard" WHERE "id" = ${prior.id} FOR UPDATE`;
       const board = await this.refreshLocked(tx, await this.board(tx, procedureId), clientDeviceId);
-      const hash = createHash('sha256').update(JSON.stringify({ id, input })).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify({ id, input: { ...input, activeMs: undefined } })).digest('hex');
       if (await this.decisionReplay(tx, board, clientDeviceId, input.eventId, hash)) return board;
       const job = await tx.knowledgeProcedureBoardAi.findFirst({ where: { id, boardId: board.id, kind: 'placement' } });
       if (!job) notFound();

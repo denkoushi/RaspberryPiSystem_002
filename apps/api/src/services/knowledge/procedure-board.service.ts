@@ -8,7 +8,8 @@ import type { PrismaProcedureBoardRepository } from './prisma-procedure-board.re
 const identity = z.string().min(1).max(200);
 const position = z.object({ page: z.number().int().min(1).max(MAX_PAGES), row: z.number().int().nonnegative(),
   col: z.number().int().min(0).max(2), index: z.number().int().nonnegative() }).strict();
-const work = { workId: z.string().uuid().optional(), activeMs: z.number().finite().min(0).max(86400000).optional() };
+export const MAX_WORK_ACTIVE_MS = 86400000;
+const work = { workId: z.string().uuid().optional(), activeMs: z.number().finite().min(0).max(MAX_WORK_ACTIVE_MS).optional() };
 const material = { materialId: identity, ...work };
 const located = { itemId: z.string().uuid(), materialId: identity.optional(), ...work };
 const suggestion = { suggestionSetId: identity, proposalId: identity, materialId: identity };
@@ -35,7 +36,7 @@ export const boardEventSchema = z.discriminatedUnion('type', [
   event('conflict_selected', { suggestionSetId: identity, proposalId: identity, selectedMaterialId: identity.nullable() }),
   event('format_requested', { suggestionSetId: identity }), event('format_accepted', { suggestionSetId: identity }),
   event('format_reverted', { suggestionSetId: identity }),
-  event('material_work', { ...material, workId: z.string().uuid(), activeMs: z.number().finite().min(0).max(86400000), completed: z.boolean() }),
+  event('material_work', { ...material, workId: z.string().uuid(), activeMs: z.number().finite().min(0).max(MAX_WORK_ACTIVE_MS), completed: z.boolean() }),
   event('addition_audited', { suggestionSetId: identity, unsupportedCount: z.number().int().min(0).max(10000) }),
 ]).superRefine((value, ctx) => {
   const payload = value.payload as { workId?: string; activeMs?: number };
@@ -110,7 +111,7 @@ export function validateLayoutEvent(before: BoardLayout, after: BoardLayout, eve
     }
     case 'item_removed': if (!old || next) invalidBoard(); break;
     case 'item_moved':
-      if (!old || !next || !same(old.item, next.item) || same(old.at, next.at) || !same(old.at, event.payload.from) || !same(next.at, event.payload.to)) invalidBoard();
+      if (!old || !next || !same(old.item, next.item) || !same(old.at, event.payload.from) || !same(next.at, event.payload.to)) invalidBoard();
       break;
     case 'text_edited': {
       if (!old || !next || !same(old.at, next.at)) invalidBoard();

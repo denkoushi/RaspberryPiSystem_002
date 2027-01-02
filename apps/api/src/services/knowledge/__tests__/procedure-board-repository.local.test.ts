@@ -88,6 +88,8 @@ describe.skipIf(!enabled)('Procedure board PostgreSQL contract', () => {
     await expect(repository.appendEvents(procedureId, 'client-1', board.version, [{ ...pulse, id: randomUUID(), payload: { ...pulse.payload, activeMs: 60000 } }])).rejects.toMatchObject({ statusCode: 400 });
     now = new Date(now.getTime() + 10000);
     await repository.appendEvents(procedureId, 'client-1', board.version, [{ ...pulse, id: randomUUID(), payload: { ...pulse.payload, activeMs: 14200, completed: true } }]);
+    const offlineFirst = { id: randomUUID(), type: 'material_work' as const, payload: { workId: randomUUID(), materialId, activeMs: 90000, completed: false } };
+    expect(await repository.appendEvents(procedureId, 'client-1', board.version, [offlineFirst])).toEqual({ recorded: 1, duplicates: 0 });
     expect((await repository.get(procedureId)).version).toBe(board.version);
   });
   it('allows manual placement after a shown proposal is dismissed without increasing manual metrics', async () => {
@@ -324,13 +326,16 @@ describe.skipIf(!enabled)('Procedure board PostgreSQL contract', () => {
       const current = await placementJob(); const running = await claim(current.job.id);
       const proposal = { id: 'p1', materialId: extraId, page: 1, row: current.board.layout.pages[0].rows.length, col: 0, index: 0, mode: 'row' };
       await repository.saveAiResult(current.job.id, running.token, current.board.version, { ...emptyResult, placements: [proposal] });
-      const accept = { expectedVersion: current.board.version, eventId: randomUUID(), proposalId: 'p1', action: 'accept' as const, itemId: randomUUID() };
+      const workId = randomUUID();
+      const accept = { expectedVersion: current.board.version, eventId: randomUUID(), proposalId: 'p1', action: 'accept' as const, itemId: randomUUID(), workId, activeMs: 300 };
       await expect(repository.decidePlacement(procedureId, 'client-1', current.job.id, accept)).rejects.toMatchObject({ statusCode: 400 });
       await repository.appendEvents(procedureId, 'client-1', current.board.version, [{ id: randomUUID(), type: 'placement_shown', payload: { suggestionSetId: current.job.id, proposalId: 'p1', materialId: extraId } }]);
       const accepted = await repository.decidePlacement(procedureId, 'client-1', current.job.id, accept);
       expect(accepted.version).toBe(current.board.version + 1);
       expect(accepted.layout.pages[0].rows.at(-1)!.cols[0].items[0]).toEqual({ itemId: accept.itemId, materialId: extraId, kind: 'material', origin: 'ai-accepted', style: 'body' });
       expect((await repository.decidePlacement(procedureId, 'client-1', current.job.id, accept)).version).toBe(accepted.version);
+      expect((await repository.decidePlacement(procedureId, 'client-1', current.job.id, { ...accept, activeMs: 1300 })).version).toBe(accepted.version);
+      await expect(repository.decidePlacement(procedureId, 'client-1', current.job.id, { ...accept, action: 'dismiss', itemId: undefined })).rejects.toMatchObject({ statusCode: 409 });
       await expect(repository.decidePlacement(procedureId, 'client-1', current.job.id, { ...accept, eventId: randomUUID() })).rejects.toMatchObject({ statusCode: 409, code: 'PROCEDURE_BOARD_SUGGESTION_STALE' });
       await repository.save(procedureId, 'client-1', accepted.version, current.board.layout, { id: randomUUID(), type: 'item_removed', payload: { itemId: accept.itemId, materialId: extraId } });
       const dismissJob = await placementJob(); const dismissRun = await claim(dismissJob.job.id);

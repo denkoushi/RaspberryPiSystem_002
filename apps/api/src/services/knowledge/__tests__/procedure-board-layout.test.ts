@@ -59,6 +59,14 @@ describe('Procedure board layout', () => {
     const other = placeItem(after, text(), { ...target, row: 1 });
     expect(() => validateLayoutEvent(before, other, { id: randomUUID(), type: 'text_created', payload: { itemId: item.itemId } })).toThrow();
   });
+  it('accepts moving the left column of a side-by-side row up even when from and to coordinates match', () => {
+    const left = material(); const right = text();
+    const before = placeItem(placeItem(emptyLayout(), left, target), right, { ...target, col: 1, mode: 'col' });
+    const after = placeItem(before, left, target);
+    const pos = { page: 1, row: 0, col: 0, index: 0 };
+    expect(() => validateLayoutEvent(before, after, { id: randomUUID(), type: 'item_moved', payload: { itemId: left.itemId, materialId: left.materialId, from: pos, to: pos } })).not.toThrow();
+    expect(() => validateLayoutEvent(before, before, { id: randomUUID(), type: 'item_moved', payload: { itemId: left.itemId, materialId: left.materialId, from: pos, to: pos } })).toThrow();
+  });
 });
 
 describe('page event validation', () => {

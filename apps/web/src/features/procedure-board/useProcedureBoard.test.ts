@@ -238,6 +238,215 @@ describe('display and work records', () => {
     await waitFor(() => expect(procedureBoardApi.save).toHaveBeenCalledOnce());
     expect(vi.mocked(procedureBoardApi.save).mock.calls[0][2].pages[0].rows[0].w).toEqual([.7, 1 - .7]); hook.unmount();
   });
+  it('coalesces queued material_work records while offline so only the latest pulse is sent on reconnect', async () => {
+    vi.useFakeTimers();
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(hook.result.current.draft).toBeDefined();
+    vi.mocked(procedureBoardApi.events).mockRejectedValue(new Error('offline'));
+    act(() => hook.result.current.session.touch('m1'));
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    vi.mocked(procedureBoardApi.events).mockClear();
+    vi.mocked(procedureBoardApi.events).mockResolvedValue({});
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(procedureBoardApi.events).toHaveBeenCalled();
+    const firstCallEvents = vi.mocked(procedureBoardApi.events).mock.calls[0][2];
+    expect(firstCallEvents).toHaveLength(1);
+    expect(firstCallEvents[0]).toMatchObject({ type: 'material_work', payload: { materialId: 'm1' } });
+    expect(Number(firstCallEvents[0].payload.activeMs)).toBeGreaterThanOrEqual(20_000);
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
+  it('does not stop a viewer terminal when appendEvents returns 409, refreshes to latest, and re-enqueues material_work without placement_shown', async () => {
+    vi.useFakeTimers();
+    const value = suggestions(); value.current!.placements = [{ id: 'p1', materialId: 'm1', page: 1, row: 0, col: 0, index: 0, mode: 'row' }];
+    vi.mocked(procedureBoardApi.suggestions).mockResolvedValue(value);
+    const latest = { ...initial(), version: 2, layout: createText()(emptyLayout()).layout };
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get).mockResolvedValue(latest);
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(hook.result.current.suggestions).toBeDefined();
+    act(() => {
+      hook.result.current.session.show('p1');
+      hook.result.current.session.touch('m1');
+      hook.result.current.session.touch('m2');
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(hook.result.current.stopped).toBe(false);
+    expect(hook.result.current.board?.version).toBe(2);
+    expect(hook.result.current.draft).toEqual(latest.layout);
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[0][1]).toBe(1);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[0][2].map(event => event.type)).toEqual(['placement_shown', 'material_work']);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[1][1]).toBe(2);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[1][2]).toHaveLength(1);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[1][2][0]).toMatchObject({ type: 'material_work', payload: { materialId: 'm1' } });
+    hook.unmount();
+  });
+  it('waits until the last queued change sharing the same workId succeeds before recording completed material_work', async () => {
+    vi.useFakeTimers();
+    const materialItem: BoardItem = { itemId: crypto.randomUUID(), kind: 'material', materialId: 'm1', origin: 'human', style: 'body' };
+    let saveAttempt = 0;
+    vi.mocked(procedureBoardApi.save).mockImplementation(async (_id, version, layout) => {
+      saveAttempt += 1;
+      if (saveAttempt === 2) throw new Error('offline');
+      return { ...initial(), version: version + 1, layout };
+    });
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => {
+      hook.result.current.session.touch('m1');
+      hook.result.current.session.change(layout => ({
+        layout: placeItem(layout, materialItem, { page: 1, row: 0, col: 0, index: 0, mode: 'row' }),
+        event: { type: 'material_placed', payload: { itemId: materialItem.itemId, materialId: 'm1', to: { page: 1, row: 0, col: 0, index: 0 } } },
+      }));
+      hook.result.current.session.change(layout => ({
+        layout: placeItem(layout, materialItem, { page: 2, row: 0, col: 0, index: 0, mode: 'row' }),
+        event: { type: 'item_moved', payload: { itemId: materialItem.itemId, from: { page: 1, row: 0, col: 0, index: 0 }, to: { page: 2, row: 0, col: 0, index: 0 } } },
+      }));
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(procedureBoardApi.save).toHaveBeenCalledTimes(2);
+    expect(procedureBoardApi.events).not.toHaveBeenCalled();
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(procedureBoardApi.save).toHaveBeenCalledTimes(3);
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(1);
+    const secondSaveActiveMs = Number(vi.mocked(procedureBoardApi.save).mock.calls[2][3].payload.activeMs);
+    const completedWork = vi.mocked(procedureBoardApi.events).mock.calls[0][2][0];
+    expect(completedWork).toMatchObject({ type: 'material_work', payload: { materialId: 'm1', completed: true } });
+    expect(Number(completedWork.payload.activeMs)).toBeGreaterThanOrEqual(secondSaveActiveMs);
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
+  it('merges trailing material_work queued while the first pulse was in-flight before retrying', async () => {
+    vi.useFakeTimers();
+    let rejectFirst!: (reason?: unknown) => void;
+    vi.mocked(procedureBoardApi.events)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectFirst = reject; }))
+      .mockResolvedValue({});
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => hook.result.current.session.touch('m1'));
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(10_000));
+    await act(async () => { rejectFirst(new Error('offline')); });
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(2);
+    const retryEvents = vi.mocked(procedureBoardApi.events).mock.calls[1][2];
+    expect(retryEvents).toHaveLength(1);
+    expect(Number(retryEvents[0].payload.activeMs)).toBeGreaterThanOrEqual(20_000);
+    expect(hook.result.current.pending).toBe(0);
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
+  it('retains material_work across 409 refresh failure and while busy, then sends on the latest version', async () => {
+    vi.useFakeTimers();
+    const latest = { ...initial(), version: 2, layout: createText()(emptyLayout()).layout };
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValue(latest);
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => {
+      hook.result.current.session.touch('m1');
+      hook.result.current.session.touch('m2');
+    });
+    // 1st 409 -> get() fails (offline) -> retains material_work and schedules retry.
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(hook.result.current.pending).toBe(1);
+    expect(hook.result.current.stopped).toBe(false);
+    // Enter busy before retry fires -> 2nd 409 while busy retains material_work without overwriting draft.
+    act(() => hook.result.current.session.busy(true));
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(hook.result.current.pending).toBe(1);
+    expect(hook.result.current.board?.version).toBe(1);
+    // Leaving busy triggers flush -> 3rd 409 -> get() succeeds -> sends material_work on version 2.
+    act(() => hook.result.current.session.busy(false));
+    await act(async () => vi.advanceTimersByTimeAsync(300));
+    expect(hook.result.current.stopped).toBe(false);
+    expect(hook.result.current.board?.version).toBe(2);
+    expect(hook.result.current.pending).toBe(0);
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(4);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[3][1]).toBe(2);
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[3][2][0]).toMatchObject({ type: 'material_work', payload: { materialId: 'm1' } });
+    hook.unmount();
+  });
+  it('preserves a change queued while awaiting get() after a 409 on material_work', async () => {
+    vi.useFakeTimers();
+    const materialItem: BoardItem = { itemId: crypto.randomUUID(), kind: 'material', materialId: 'm1', origin: 'human', style: 'body' };
+    let resolveGet!: (value: BoardResponse) => void;
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get).mockImplementationOnce(() => new Promise(resolve => { resolveGet = resolve; }));
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => hook.result.current.session.touch('m1'));
+    // Trigger 10s material_work -> 409 -> pauses inside get().
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(procedureBoardApi.get).toHaveBeenCalledOnce();
+    // Queue a change for the same material (same workId) while get() is still pending.
+    act(() => hook.result.current.session.change(layout => ({
+      layout: placeItem(layout, materialItem, { page: 1, row: 0, col: 0, index: 0, mode: 'row' }),
+      event: { type: 'material_placed', payload: { itemId: materialItem.itemId, materialId: 'm1', to: { page: 1, row: 0, col: 0, index: 0 } } },
+    })));
+    await act(async () => { resolveGet({ ...initial(), version: 2 }); });
+    expect(procedureBoardApi.save).toHaveBeenCalledOnce();
+    expect(vi.mocked(procedureBoardApi.save).mock.calls[0][3]).toMatchObject({
+      type: 'material_placed',
+      payload: { itemId: materialItem.itemId, materialId: 'm1' },
+    });
+    expect(hook.result.current.board?.layout.pages[0].rows[0].cols[0].items[0].itemId).toBe(materialItem.itemId);
+    hook.unmount();
+  });
+  it('refreshes activeMs and event id right before resending an incomplete material_work after network failure or 409', async () => {
+    vi.useFakeTimers();
+    const latest = { ...initial(), version: 2, layout: createText()(emptyLayout()).layout };
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get).mockResolvedValue(latest);
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => hook.result.current.session.touch('m1'));
+    // 1st attempt at 10.3s fails (offline).
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(1);
+    const first = vi.mocked(procedureBoardApi.events).mock.calls[0][2][0];
+    // Retry at +1s advances activeMs, gets new id, hits 409 -> get() -> re-enqueues and sends on v2.
+    await act(async () => vi.advanceTimersByTimeAsync(1_000));
+    expect(procedureBoardApi.events).toHaveBeenCalledTimes(3);
+    const second = vi.mocked(procedureBoardApi.events).mock.calls[1][2][0];
+    const third = vi.mocked(procedureBoardApi.events).mock.calls[2][2][0];
+    expect(second.id).not.toBe(first.id);
+    expect(Number(second.payload.activeMs)).toBeGreaterThan(Number(first.payload.activeMs));
+    expect(vi.mocked(procedureBoardApi.events).mock.calls[2][1]).toBe(2);
+    expect(third.id).not.toBe(second.id);
+    expect(Number(third.payload.activeMs)).toBeGreaterThanOrEqual(Number(second.payload.activeMs));
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
+  it('recognizes errorCode for PROCEDURE_BOARD_SUGGESTION_STALE without stopping', async () => {
+    const value = suggestions(); value.current!.placements = [{ id: 'p', materialId: 'm', page: 1, row: 0, col: 0, index: 0, mode: 'row' }];
+    vi.mocked(procedureBoardApi.suggestions).mockResolvedValue(value);
+    vi.mocked(procedureBoardApi.decide).mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_SUGGESTION_STALE' } } });
+    const hook = mount(); await waitFor(() => expect(hook.result.current.suggestions).toBeDefined());
+    act(() => hook.result.current.session.decide('ai', { proposalId: 'p', action: 'dismiss' }));
+    await waitFor(() => expect(procedureBoardApi.decide).toHaveBeenCalledOnce());
+    await waitFor(() => expect(hook.result.current.pending).toBe(0));
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
 });
 
 describe('page operations in the save queue', () => {
