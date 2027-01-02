@@ -576,6 +576,76 @@ describe('order placement replay of stale records', () => {
     vi.useRealTimers();
   });
 
+  it('rejects a >7-day-old pre-delete scan even after the same branch was re-registered', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
+    const reRegistered = {
+      id: 'branch-re', branchNo: 0, shelfCodeRaw: 'current shelf', lastEventId: 'ev-re',
+      csvDashboardRowId: 'row-re', scheduleSnapshot: { FSEIBAN: 'S' }, slipKind: 'manufacturing_order',
+      updatedAt: new Date('2026-11-03T12:00:00Z')
+    };
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(reRegistered as never);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([reRegistered]);
+    tx.orderPlacementEvent.findUniqueOrThrow.mockResolvedValue({ id: 'ev-re', placedAt: new Date('2026-11-03T12:00:00Z') });
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 0, deletedAt: new Date('2026-11-02T12:00:00Z') }
+    ]);
+    tx.orderPlacementEvent.create.mockResolvedValue({ id: 'stale-move', branchNo: 0, isStale: true });
+
+    const result = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-11-01T12:00:00Z', clientRecordId: 'very-old-after-reregister'
+    });
+    expect(result).toEqual({
+      event: { id: 'stale-move', branchNo: 0, isStale: true },
+      branchState: reRegistered,
+      resolvedRowId: 'row-re',
+      action: 'stale'
+    });
+    expect(tx.orderPlacementEvent.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ branchNo: 0, actionType: 'MOVE_BRANCH', isStale: true })
+    });
+    expect(tx.orderPlacementBranchState.update).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
+  it('rejects a >7-day-old pre-delete scan even after an opposite branch was re-registered', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-10T12:00:00Z'));
+    const oppositeState = {
+      id: 'branch-1', branchNo: 1, shelfCodeRaw: 'current shelf', lastEventId: 'ev-1',
+      csvDashboardRowId: 'row-1', scheduleSnapshot: { FSEIBAN: 'S' }, slipKind: 'manufacturing_order',
+      updatedAt: new Date('2026-11-03T12:00:00Z')
+    };
+    vi.mocked(prisma.orderPlacementEvent.findUnique).mockResolvedValue(null);
+    vi.mocked(prisma.orderPlacementBranchState.findFirst).mockResolvedValue(null);
+    vi.mocked(prisma.clientDevice.findUnique).mockResolvedValue({ id: 'device' } as never);
+    vi.mocked(listScheduleRowsByProductNo).mockResolvedValue([candidate]);
+    vi.mocked(prisma.csvDashboardRow.findFirst).mockResolvedValue({ id: 'first', rowData: {} } as never);
+    tx.orderPlacementEvent.findUnique.mockResolvedValue(null);
+    tx.orderPlacementBranchState.findMany.mockResolvedValue([oppositeState]);
+    tx.orderPlacementEvent.findUniqueOrThrow.mockResolvedValue({ id: 'ev-1', placedAt: new Date('2026-11-03T12:00:00Z') });
+    tx.orderPlacementBranchTombstone.findMany.mockResolvedValue([
+      { manufacturingOrderBarcodeRaw: '100', branchNo: 0, deletedAt: new Date('2026-11-02T12:00:00Z') }
+    ]);
+    tx.orderPlacementEvent.create.mockResolvedValue({ id: 'stale-create', branchNo: 0, isStale: true });
+
+    const result = await registerOrderPlacement({
+      ...input, branchNo: 0, placedAt: '2026-11-01T12:00:00Z', clientRecordId: 'very-old-opposite'
+    });
+    expect(result).toEqual({
+      event: { id: 'stale-create', branchNo: 0, isStale: true },
+      branchState: { id: '', branchNo: 0, shelfCodeRaw: '' },
+      resolvedRowId: null,
+      action: 'stale'
+    });
+    expect(tx.orderPlacementBranchState.deleteMany).not.toHaveBeenCalled();
+    expect(tx.orderPlacementBranchState.create).not.toHaveBeenCalled();
+    vi.useRealTimers();
+  });
+
   it('excludes is_stale = true events in listPartShelfHistory SQL while keeping legacy NULL rows', async () => {
     const lastPlacedAt = new Date('2026-10-27T11:00:00Z');
     vi.mocked(prisma.$queryRaw).mockResolvedValue([{ fhincd: 'PART01', shelfCodeRaw: 'A-1', count: 2, lastPlacedAt }] as never);

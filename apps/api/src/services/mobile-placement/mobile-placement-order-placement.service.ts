@@ -74,6 +74,21 @@ export type RegisterOrderPlacementInput = {
 
 const oppositeBranchFilter = (branchNo: number) => (branchNo === 0 ? { gt: 0 } : 0);
 
+async function hasNewerTombstone(
+  tx: Prisma.TransactionClient,
+  manufacturingOrderBarcodeRaw: string,
+  branchNo: number,
+  compareAt: Date
+): Promise<boolean> {
+  const tombstones = await tx.orderPlacementBranchTombstone.findMany({
+    where: {
+      manufacturingOrderBarcodeRaw,
+      OR: [{ branchNo }, { branchNo: oppositeBranchFilter(branchNo) }]
+    }
+  });
+  return tombstones.some((t) => compareAt <= t.deletedAt);
+}
+
 async function findNewestConflictBranch<T extends { lastEventId: string | null; updatedAt: Date }>(
   db: Prisma.TransactionClient,
   conflicts: T[]
@@ -274,10 +289,11 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
       if (input.branchNo !== undefined) {
         const state = states.find((item) => item.branchNo === input.branchNo);
         if (state) {
+          const staleTombstone = await hasNewerTombstone(tx, manufacturingOrderStored, state.branchNo, tombstoneCompareAt);
           const lastEvent = state.lastEventId
             ? await tx.orderPlacementEvent.findUniqueOrThrow({ where: { id: state.lastEventId } })
             : null;
-          const stale = placedAt < (lastEvent?.placedAt ?? state.updatedAt);
+          const stale = staleTombstone || placedAt < (lastEvent?.placedAt ?? state.updatedAt);
           if (!stale && state.shelfCodeRaw === shelfStored && !input.clientRecordId) {
             const event = lastEvent
               ?? { id: '', clientDeviceId: input.clientDeviceId, shelfCodeRaw: state.shelfCodeRaw,
@@ -320,13 +336,7 @@ export async function registerOrderPlacement(input: RegisterOrderPlacementInput)
         nextBranch = Math.max(maxBranch._max.branchNo ?? 0, maxEventBranch._max.branchNo ?? 0) + 1;
       }
 
-      const tombstones = await tx.orderPlacementBranchTombstone.findMany({
-        where: {
-          manufacturingOrderBarcodeRaw: manufacturingOrderStored,
-          OR: [{ branchNo: nextBranch }, { branchNo: oppositeBranchFilter(nextBranch) }]
-        }
-      });
-      const staleTombstone = tombstones.some((t) => tombstoneCompareAt < t.deletedAt);
+      const staleTombstone = await hasNewerTombstone(tx, manufacturingOrderStored, nextBranch, tombstoneCompareAt);
       const staleCreate = Boolean(staleConflict || staleTombstone);
 
       const createdEv = await tx.orderPlacementEvent.create({
