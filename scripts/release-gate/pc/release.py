@@ -42,30 +42,32 @@ def sha_argument(value: str) -> str:
     return value
 
 
-def fresh_status(path: Path) -> dict[str, object]:
-    """The Pi5 status from a successful read within 5 minutes; raises if there is none."""
+def fresh_status(path: Path) -> tuple[dict[str, object], datetime]:
+    """The Pi5 status and its readAt from a successful read within 5 minutes; raises if there is none."""
     document = json.loads(path.read_text())
-    age = datetime.now(timezone.utc) - merge_hold.parse_time(document["readAt"])
+    read_at = merge_hold.parse_time(document["readAt"])
+    age = datetime.now(timezone.utc) - read_at
     if document["ok"] is not True or not -CLOCK_SLACK <= age < timedelta(seconds=300):
         raise ValueError("status is stale or unread")
-    return document["status"]
+    return document["status"], read_at
 
 
-def current_image(path: Path) -> str | None:
-    """The image SHA production runs now, else None. Unknown while a deploy is running."""
+def current_image(path: Path) -> tuple[str | None, datetime | None]:
+    """The image SHA production runs now and when that was read; (None, None) if unknown or deploying."""
     try:
-        status = fresh_status(path)
-        return sha_argument(status["imageSha"]) if status["deploying"] is False else None
+        status, read_at = fresh_status(path)
+        if status["deploying"] is False:
+            return sha_argument(status["imageSha"]), read_at
     except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
-        return None
+        pass
+    return None, None
 
 
 def unchanged(status: Path, base: str, hold: Path) -> bool:
     """True if base still runs and the Mac neither holds nor ended a hold after the status was read."""
     mac = merge_hold.read(hold)
-    if current_image(status) != base or (mac and mac["held"]):
-        return False
-    return not (mac and read_before_clear(mac, merge_hold.parse_time(json.loads(status.read_text())["readAt"])))
+    image, read_at = current_image(status)
+    return image == base and not (mac and (mac["held"] or read_before_clear(mac, read_at)))
 
 
 def gate(status: Path, sha: str, base: str | None) -> int:
@@ -84,7 +86,7 @@ def gate(status: Path, sha: str, base: str | None) -> int:
 def finished(path: Path, run_id: str) -> tuple[str, object] | None:
     """("succeeded"|"failed", running image SHA) once the started run is over, else None."""
     try:
-        status = fresh_status(path)
+        status = fresh_status(path)[0]
         last = status["lastRetainedRun"]
         if last["runId"] != run_id or status["deploying"] is not False:
             return None
@@ -128,7 +130,7 @@ def release(ssh: Sequence[str], status: Path, sha: str, timeout: float, interval
         merge_hold.write(own, True, datetime.now(timezone.utc))
     keep = False
     try:
-        base = current_image(status)
+        base = current_image(status)[0]
         code = gate(status, sha, base)
         if code != 0:
             return code
