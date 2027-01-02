@@ -198,7 +198,7 @@ export function createScreenSession({ onOpenDevice, reloginOnRedirect = false } 
       if (dev?.name !== screen.dev) {
         await closeOpen();
         dev = undefined;
-        dev = await openDevice(screen.dev, screen.dev === 'mac' ? '/login' : undefined);
+        dev = await openDevice(screen.dev, screen.dev === 'mac' ? LOGIN_PATH : undefined);
         loggedIn = false;
         if (onOpenDevice) await onOpenDevice(dev);
       }

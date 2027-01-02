@@ -6,7 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DEFAULT_APP, readRoutes } from '../coverage.mjs';
-import { compareScreens, judge, SCREENS, SITE_CANNOT } from '../all-screens.mjs';
+import { compareScreens, isNavigationDeviation, judge, SCREENS, SITE_CANNOT } from '../all-screens.mjs';
 import {
   assertSafeTargetOrigin,
   assertSameSafeOrigin,
@@ -22,7 +22,7 @@ import {
   summarizeCapture,
 } from '../all-screens-click-capture.mjs';
 import { maskPath } from '../screen-log.mjs';
-import { closeAll, finish, OUT, sql, step } from './lib.mjs';
+import { closeAll, finish, LOGIN_PATH, OUT, sql, step } from './lib.mjs';
 import {
   attachPageTracker,
   createScreenSession,
@@ -193,9 +193,6 @@ async function captureRedactedScreenshot(page, filePath, { names = [] }) {
   }
   return saved;
 }
-
-const hasNavigationDeviation = (reasons) =>
-  reasons.some((r) => r.startsWith('別の画面へ移った') || r.startsWith('移るはずの画面へ移らない'));
 
 async function clickAndCapture(dev, target, { clickTimeoutMs, settleQuietMs, sanitize }) {
   const page = dev.page;
@@ -451,7 +448,7 @@ try {
       saveManifest();
 
       // 初期表示で別画面へ遷移していた場合は誤った画面を押さない
-      if (options.maxClicks <= 0 || hasNavigationDeviation(openResult.reasons)) return;
+      if (options.maxClicks <= 0 || isNavigationDeviation(openResult.reasons)) return;
 
       const candidates = await discoverCandidates(dev.page);
       const targets = pickClickTargets(candidates, options.maxClicks, dev.terminal.origin);
@@ -476,7 +473,7 @@ try {
           if (screenshotSaved) imgRel = candidateRel;
         }
 
-        if (screen.path.startsWith('/admin') && outcome.afterPath === '/login') {
+        if (screen.path.startsWith('/admin') && outcome.afterPath === LOGIN_PATH) {
           if (session) session.resetAdminLogin();
           else localAdminLoggedIn = false;
         }
@@ -505,7 +502,7 @@ try {
             timeoutMs: options.openTimeoutMs,
             formatPath: maskPath,
           });
-          if (hasNavigationDeviation(reopenResult.reasons)) {
+          if (isNavigationDeviation(reopenResult.reasons)) {
             console.log(`     ${screen.path}: 開き直しで別画面へ遷移したため残りの押下を中断`);
             break;
           }

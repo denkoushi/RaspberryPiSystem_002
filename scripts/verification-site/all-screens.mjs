@@ -127,14 +127,22 @@ export function cancelledByScreen(path, errorText) {
   return errorText === 'net::ERR_ABORTED' && path.startsWith('/api/signage/switcher/thumbnail/');
 }
 
+const NAV_MOVED_TO_PREFIX = '移るはずの画面へ移らない';
+const NAV_OTHER_SCREEN_PREFIX = '別の画面へ移った';
+
+/** judge が返す「別の画面へ移った / 移るはずの画面へ移らない」理由かどうか */
+export function isNavigationDeviation(reasons) {
+  return reasons.some((r) => r.startsWith(NAV_OTHER_SCREEN_PREFIX) || r.startsWith(NAV_MOVED_TO_PREFIX));
+}
+
 /** 開いた画面の様子から、不合格の理由を並べる(空なら合格) */
 export function judge({ expected, movesTo, actual, text, mainBlank, media, alerts, problems, timedOut }) {
   const reasons = [...problems];
   if (timedOut) reasons.push(`開き終わらない(${timedOut})`);
   // movesTo のある画面は、その下の1件(ID)へ移って合格。移らなければ不合格
   if (movesTo) {
-    if (!actual.startsWith(movesTo) || !/^[^/]+$/.test(actual.slice(movesTo.length))) reasons.push(`移るはずの画面へ移らない: ${actual}`);
-  } else if (decodeURI(actual) !== decodeURI(expected)) reasons.push(`別の画面へ移った: ${actual}`);
+    if (!actual.startsWith(movesTo) || !/^[^/]+$/.test(actual.slice(movesTo.length))) reasons.push(`${NAV_MOVED_TO_PREFIX}: ${actual}`);
+  } else if (decodeURI(actual) !== decodeURI(expected)) reasons.push(`${NAV_OTHER_SCREEN_PREFIX}: ${actual}`);
   if ((!text.trim() && !media) || mainBlank) reasons.push('白い画面');
   for (const a of alerts) reasons.push(`エラー表示: ${a.replace(/\s+/g, ' ').slice(0, 120)}`);
   const hit = text.replace(/\s+/g, ' ').match(ERROR_TEXT);

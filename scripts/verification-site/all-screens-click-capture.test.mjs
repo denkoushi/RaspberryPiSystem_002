@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { SCREENS } from './all-screens.mjs';
+import { isNavigationDeviation, judge, SCREENS } from './all-screens.mjs';
 import {
   assertSafeTargetOrigin,
   assertSameSafeOrigin,
@@ -93,18 +93,29 @@ test('サニタイザは秘密の値と個人名を伏字化する', () => {
     secrets: ['super-secret-pass', 'client-key-kenshoba-sendai01'],
   });
 
-  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 authorization: Bearer my.secret.tok Basic dXNlcjpwYXNz cookie=sid123 x-client-key: mykey123 {"password":"esc\\"jsonpass","token":"jsontok"} client-key-other super-secret-pass');
+  const secretText = sanitize('GET /api/x?clientKey=client-key-kenshoba-sendai01&token=abc123 authorization: Bearer tok:with!sym Basic dXNlcjpwYXNz cookie=sid123 x-client-key: mykey123 password="quoted\\"pass" password=\'single\\\'pass\' token: "spacedtok" {"password":"esc\\"jsonpass","token":"jsontok","secret":987654} client-key-other super-secret-pass', 500);
   assert.ok(REDACTION_RULES.length > 0);
-  assert.ok(!secretText.includes('client-key-kenshoba-sendai01'));
-  assert.ok(!secretText.includes('client-key-other'));
-  assert.ok(!secretText.includes('super-secret-pass'));
-  assert.ok(!secretText.includes('abc123'));
-  assert.ok(!secretText.includes('my.secret.tok'));
-  assert.ok(!secretText.includes('dXNlcjpwYXNz'));
-  assert.ok(!secretText.includes('sid123'));
-  assert.ok(!secretText.includes('mykey123'));
-  assert.ok(!secretText.includes('jsonpass'));
-  assert.ok(!secretText.includes('jsontok'));
+  for (const leaked of [
+    'client-key-kenshoba-sendai01',
+    'client-key-other',
+    'super-secret-pass',
+    'abc123',
+    'tok:with!sym',
+    'dXNlcjpwYXNz',
+    'sid123',
+    'mykey123',
+    'quoted',
+    'single',
+    'spacedtok',
+    'jsonpass',
+    'jsontok',
+    '987654',
+  ]) {
+    assert.ok(!secretText.includes(leaked), `伏字にすべき値が残っている: ${leaked} in ${secretText}`);
+  }
+
+  assert.equal(isNavigationDeviation(judge({ expected: '/admin', actual: '/login', text: 'x', mainBlank: false, media: 1, alerts: [], problems: [] })), true);
+  assert.equal(isNavigationDeviation(judge({ expected: '/admin', actual: '/admin', text: 'x', mainBlank: false, media: 1, alerts: ['保存失敗'], problems: [] })), false);
 
   const piiText = sanitize('担当者: 鈴木 一郎 / 作業者:山田太郎 / 佐藤花子 / user@example.com');
   assert.ok(!piiText.includes('鈴木'));
