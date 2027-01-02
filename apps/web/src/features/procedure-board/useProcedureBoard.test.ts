@@ -238,6 +238,51 @@ describe('display and work records', () => {
     await waitFor(() => expect(procedureBoardApi.save).toHaveBeenCalledOnce());
     expect(vi.mocked(procedureBoardApi.save).mock.calls[0][2].pages[0].rows[0].w).toEqual([.7, 1 - .7]); hook.unmount();
   });
+  it('coalesces queued material_work records while offline so only the latest pulse is sent on reconnect', async () => {
+    vi.useFakeTimers();
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(hook.result.current.draft).toBeDefined();
+    vi.mocked(procedureBoardApi.events).mockRejectedValue(new Error('offline'));
+    act(() => hook.result.current.session.touch('m1'));
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    vi.mocked(procedureBoardApi.events).mockClear();
+    vi.mocked(procedureBoardApi.events).mockResolvedValue({});
+    await act(async () => vi.advanceTimersByTimeAsync(30_000));
+    expect(procedureBoardApi.events).toHaveBeenCalled();
+    const firstCallEvents = vi.mocked(procedureBoardApi.events).mock.calls[0][2];
+    expect(firstCallEvents).toHaveLength(1);
+    expect(firstCallEvents[0]).toMatchObject({ type: 'material_work', payload: { materialId: 'm1' } });
+    expect(Number(firstCallEvents[0].payload.activeMs)).toBeGreaterThanOrEqual(20_000);
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
+  it('does not stop a viewer terminal when appendEvents returns 409 and refreshes to latest', async () => {
+    vi.useFakeTimers();
+    const latest = { ...initial(), version: 2, layout: createText()(emptyLayout()).layout };
+    vi.mocked(procedureBoardApi.events).mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } });
+    vi.mocked(procedureBoardApi.get).mockResolvedValue(latest);
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    expect(hook.result.current.draft).toBeDefined();
+    act(() => hook.result.current.session.touch('m1'));
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(hook.result.current.stopped).toBe(false);
+    expect(hook.result.current.board?.version).toBe(2);
+    expect(hook.result.current.draft).toEqual(latest.layout);
+    hook.unmount();
+  });
+  it('recognizes errorCode for PROCEDURE_BOARD_SUGGESTION_STALE without stopping', async () => {
+    const value = suggestions(); value.current!.placements = [{ id: 'p', materialId: 'm', page: 1, row: 0, col: 0, index: 0, mode: 'row' }];
+    vi.mocked(procedureBoardApi.suggestions).mockResolvedValue(value);
+    vi.mocked(procedureBoardApi.decide).mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_SUGGESTION_STALE' } } });
+    const hook = mount(); await waitFor(() => expect(hook.result.current.suggestions).toBeDefined());
+    act(() => hook.result.current.session.decide('ai', { proposalId: 'p', action: 'dismiss' }));
+    await waitFor(() => expect(procedureBoardApi.decide).toHaveBeenCalledOnce());
+    await waitFor(() => expect(hook.result.current.pending).toBe(0));
+    expect(hook.result.current.stopped).toBe(false);
+    hook.unmount();
+  });
 });
 
 describe('page operations in the save queue', () => {

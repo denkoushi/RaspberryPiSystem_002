@@ -110,7 +110,7 @@ export class PrismaProcedureBoardRepository {
     const weekStart = board.trialStartedAt ? board.trialStartedAt.getTime() + Math.floor((now.getTime() - board.trialStartedAt.getTime()) / 604800000) * 604800000 : 0;
     const priorPayload = last?.payload as Record<string, unknown> | undefined;
     const sameWeek = last && last.occurredAt.getTime() >= weekStart;
-    const elapsed = last ? now.getTime() - Math.max(last.occurredAt.getTime(), weekStart) : Math.min(60000, now.getTime() - weekStart);
+    const elapsed = last ? now.getTime() - Math.max(last.occurredAt.getTime(), weekStart) : Math.min(86400000, now.getTime() - weekStart);
     const priorMs = sameWeek ? Number(priorPayload?.activeMs ?? 0) : 0;
     if (activeMs === undefined || activeMs < priorMs || activeMs - priorMs > elapsed + 1000) invalidBoard('作業時間が受信間隔と一致しません');
   }
@@ -313,7 +313,7 @@ export class PrismaProcedureBoardRepository {
       const prior = await this.board(tx, procedureId);
       await tx.$queryRaw`SELECT "id" FROM "KnowledgeProcedureBoard" WHERE "id" = ${prior.id} FOR UPDATE`;
       const board = await this.refreshLocked(tx, await this.board(tx, procedureId), clientDeviceId);
-      const hash = createHash('sha256').update(JSON.stringify({ id, input })).digest('hex');
+      const hash = createHash('sha256').update(JSON.stringify({ id, input: { ...input, activeMs: undefined } })).digest('hex');
       if (await this.decisionReplay(tx, board, clientDeviceId, input.eventId, hash)) return board;
       const job = await tx.knowledgeProcedureBoardAi.findFirst({ where: { id, boardId: board.id, kind: 'placement' } });
       if (!job) notFound();

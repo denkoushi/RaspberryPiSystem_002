@@ -110,7 +110,7 @@ export function validateLayoutEvent(before: BoardLayout, after: BoardLayout, eve
     }
     case 'item_removed': if (!old || next) invalidBoard(); break;
     case 'item_moved':
-      if (!old || !next || !same(old.item, next.item) || same(old.at, next.at) || !same(old.at, event.payload.from) || !same(next.at, event.payload.to)) invalidBoard();
+      if (!old || !next || !same(old.item, next.item) || !same(old.at, event.payload.from) || !same(next.at, event.payload.to)) invalidBoard();
       break;
     case 'text_edited': {
       if (!old || !next || !same(old.at, next.at)) invalidBoard();

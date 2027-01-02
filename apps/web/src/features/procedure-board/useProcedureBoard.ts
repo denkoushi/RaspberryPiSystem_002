@@ -63,7 +63,8 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
         } catch (error) {
           if (!active) break;
           const status = httpStatus(error);
-          const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code;
+          const data = (error as { response?: { data?: { code?: string; errorCode?: string } } })?.response?.data;
+          const code = data?.errorCode ?? data?.code;
           if (status === 409 && code === 'PROCEDURE_BOARD_SUGGESTION_STALE') {
             jobs.shift(); retryMs = 0; retryAt = 0;
             publish({ suggestions: undefined });
@@ -71,6 +72,19 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
               const format = await refreshProposals(state.format?.proposalId);
               if (format) publish({ format });
             } catch (refreshError) { readError(refreshError); }
+            continue;
+          }
+          if (job.events && status === 409) {
+            jobs.shift(); retryMs = 0; retryAt = 0;
+            publish({ error: undefined });
+            if (!state.busy && !jobs.some(queued => queued.change || queued.run)) {
+              try {
+                const latest = await procedureBoardApi.get(procedureId);
+                if (active && !state.stopped && !state.busy && !jobs.some(queued => queued.change || queued.run) && latest.version > state.board!.version) {
+                  publish({ board: latest, draft: latest.layout });
+                }
+              } catch (refreshError) { readError(refreshError); }
+            }
             continue;
           }
           if (status === undefined || status >= 500) {
@@ -123,9 +137,27 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
     if (document.visibilityState !== 'hidden') value.activeMs = Math.min(86400000, value.activeMs + Math.max(0, Math.min(now, value.activity + 60000) - value.tick));
     value.tick = now;
   }
+  function stripPendingWork(workId: string): boolean {
+    let completed = false;
+    for (let i = jobs.length - 1; i >= (running ? 1 : 0); i--) {
+      const queued = jobs[i];
+      if (!queued.events) continue;
+      const kept: BoardEvent[] = [];
+      for (const event of queued.events) {
+        if (event.type === 'material_work' && event.payload.workId === workId) {
+          if (event.payload.completed === true) completed = true;
+        } else kept.push(event);
+      }
+      if (kept.length === 0) jobs.splice(i, 1);
+      else queued.events = kept;
+    }
+    return completed;
+  }
   function recordWork(value: Work) {
+    if (!value.completed && jobs.some(queued => queued.work?.workId === value.workId)) return;
+    const completed = stripPendingWork(value.workId) || value.completed;
     append([{ id: crypto.randomUUID(), type: 'material_work', payload: { materialId: value.materialId, workId: value.workId,
-      activeMs: Math.floor(value.activeMs), completed: value.completed } }]);
+      activeMs: Math.floor(value.activeMs), completed } }]);
   }
   function touch(materialId?: string) {
     if (state.forbidden || state.stopped) return;
@@ -162,6 +194,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
         const id = next.event.payload.itemId;
         const material = boardItems(next.layout).find(entry => entry.item.itemId === id)?.item ?? boardItems(state.draft).find(entry => entry.item.itemId === id)?.item;
         const operationWork = material?.kind === 'material' && !['item_duplicated', 'text_created'].includes(next.event.type) && work?.materialId === material.materialId ? work : undefined;
+        if (operationWork) stripPendingWork(operationWork.workId);
         const previous = jobs[jobs.length - 1];
         // Only same-item text edits / same-row widths may share a PUT under the single-event API.
         if (mergeKey && !previous?.attempted && previous?.change &&
@@ -182,6 +215,7 @@ function createSession(procedureId: string, refreshProposals: (proposalId?: stri
       show(decision.proposalId);
       const materialId = state.suggestions.current?.placements.find(proposal => proposal.id === decision.proposalId)?.materialId;
       const operationWork = materialId && work?.materialId === materialId ? work : undefined;
+      if (operationWork) stripPendingWork(operationWork.workId);
       const id = crypto.randomUUID();
       enqueue({ id, work: operationWork, run: board => {
         if (operationWork) tickWork(operationWork);

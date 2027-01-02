@@ -159,7 +159,6 @@ describe('procedure board operation sequences', () => {
     const deviceIds: string[] = [];
     const procedureIds: string[] = [];
     const keys: string[] = [];
-    const known: Record<string, { count: number; message: string; steps: Step[] }> = {};
     const stats = { commands: {} as Record<string, number>, saves: 0, refused: 0 };
     let world: World;
     let observed: Array<{ terminal: Terminal; path: string; method: string; status: number; body: any; reply: any; dirty: boolean; eventExisted: boolean; serverVersion: number }> = [];
@@ -566,35 +565,21 @@ describe('procedure board operation sequences', () => {
       }
     };
 
-    // 不具合として数え、試験は落とさない(COUNT_ONLY)。
-    const note = (rule: string, message: string) => {
-      const found = known[rule] ?? (known[rule] = { count: 0, message, steps: [...current.executed] });
-      found.count += 1;
-    };
-    const current = { executed: [] as Step[], flagged: new Set<string>() };
-    // 端末が止まった時の理由を調べ、画面で触っていないのに止まる形を数える。
+    const current = { executed: [] as Step[] };
+    // 端末が止まった時の理由を調べ、直したはずの停止理由が出ていないか確かめる。
     const inspectStops = () => {
       for (const terminal of world.terminals) {
         const state = terminal.session.snapshot();
-        const key = `${terminal.index}:${terminal.board}`;
-        if (!state.stopped || current.flagged.has(key)) continue;
-        current.flagged.add(key);
+        if (!state.stopped) continue;
         const model = world.models[terminal.board]!;
         const mine = observed.filter((seen) => seen.terminal === terminal && seen.path.includes(model.id) && seen.status >= 400);
         for (const seen of mine) {
           const types: string[] = seen.body?.events?.map((event: any) => event.type) ?? [];
           if (seen.status === 409 && types.length && terminal.intents.size === 0) {
-            note('E 見ただけの端末が止まる', `表示・操作の記録(${types.join(',')})が古い版で送られ 409`);
-          }
-          if (seen.status === 400 && String(seen.reply.message).includes('作業時間')) {
-            note('F 通信が切れた後に作業時間で止まる', String(seen.reply.message));
-          }
-          const moved = seen.body?.event?.type === 'item_moved' ? seen.body.event.payload : null;
-          if (seen.status === 400 && moved && canon(moved.from) === canon(moved.to)) {
-            note('L 横並びの左の物を上へ動かすと保存できず止まる', String(seen.reply.message));
+            throw new Error(`決まりE[見ただけの端末が止まる] 表示・操作の記録(${types.join(',')})が古い版で送られ 409`);
           }
           if (seen.status === 409 && seen.path.endsWith('/decisions') && seen.eventExisted) {
-            note('G 返事が届かなかった提案の採否が再送で止まる', String(seen.reply.message));
+            throw new Error(`決まりG[返事が届かなかった提案の採否が再送で止まる] ${String(seen.reply.message)}`);
           }
         }
       }
@@ -603,7 +588,7 @@ describe('procedure board operation sequences', () => {
     class Screens {
       readonly executed: Step[] = [];
       readonly outcomes: string[] = [];
-      constructor() { current.executed = this.executed; current.flagged.clear(); }
+      constructor() { current.executed = this.executed; }
 
       async step(step: Step) {
         // 途中で落ちた時も流し直せるように、動かす前に手順へ入れる。
@@ -613,15 +598,7 @@ describe('procedure board operation sequences', () => {
         if (!ran) { this.executed.pop(); return; }
         stats.commands[step[0]] = (stats.commands[step[0]] ?? 0) + 1;
         inspectStops();
-        // 既知として数えた 400 は照合から外す(断られた操作は保存されないので模型も変えない)。
-        observed = observed.filter((seen) => !(seen.status === 400 && this.isKnownRefusal(seen)));
         await verify();
-      }
-
-      private isKnownRefusal(seen: (typeof observed)[number]) {
-        if (String(seen.reply.message).includes('作業時間')) return true;
-        const moved = seen.body?.event?.type === 'item_moved' ? seen.body.event.payload : null;
-        return Boolean(moved) && canon(moved.from) === canon(moved.to);
       }
 
       /** 画面の送信の予約(300ms 後、または再送の待ち)を、その時間を進めてから動かす。 */
@@ -665,7 +642,7 @@ describe('procedure board operation sequences', () => {
         const send = async (run: () => unknown) => { as(terminal, run); await settle(); };
 
         switch (kind) {
-          case 'open': await open(terminal, b % 2); current.flagged.delete(`${terminal.index}:${b % 2}`); return true;
+          case 'open': await open(terminal, b % 2); return true;
           case 'offline': terminal.offline = !terminal.offline; return true;
           case 'fault': if (terminal.offline) return false; terminal.fault = b % 2 ? 'lost-reply' : 'lost-request'; return true;
           case 'flush': return this.send(terminal);
@@ -886,7 +863,6 @@ describe('procedure board operation sequences', () => {
           case 'latest': {
             if (!state.latest || state.forbidden) return false;
             for (const entry of terminal.intents.values()) entry.mayDrop = true;
-            current.flagged.delete(`${terminal.index}:${terminal.board}`);
             await send(() => session.latest());
             return true;
           }
@@ -938,36 +914,35 @@ describe('procedure board operation sequences', () => {
       return new Screens().use(layoutFns);
     };
 
-    // 手で見つけた順序。known は今の本体で数えられる不具合。
-    const FIXED: Array<{ id: string; known: string[]; steps: Step[] }> = [
-      { id: 'place-save-and-page-operations', known: [], steps: [
+    // 手で見つけた順序。
+    const FIXED: Array<{ id: string; steps: Step[] }> = [
+      { id: 'place-save-and-page-operations', steps: [
         ['place', [0, 0, 0, 0, 0]], ['flush', [0]], ['place', [0, 0, 1, 1, 0]], ['page', [0, 0]], ['flush', [0]], ['flush', [0]],
         ['addText', [0, 0, 0, 0]], ['finish', [0, 1, 0]], ['flush', [0]],
       ] },
-      { id: 'suggestion-accept-and-format', known: [], steps: [
+      { id: 'suggestion-accept-and-format', steps: [
         ['ai', [0]], ['poll', [0]], ['decide', [0, 0, 2]], ['flush', [0]], ['ai', [0]], ['format', [0]], ['flush', [0]],
         ['ai', [0]], ['poll', [0]], ['formatDecide', [0, 1]], ['flush', [0]],
       ] },
-      { id: 'viewer-stopped-by-old-version-record', known: ['E 見ただけの端末が止まる'], steps: [
+      { id: 'viewer-stopped-by-old-version-record', steps: [
         ['place', [0, 0, 0, 0, 0]], ['flush', [0]], ['touch', [1, 0, 1]], ['wait', [0, 1]],
       ] },
-      { id: 'drag-left-column-up', known: ['L 横並びの左の物を上へ動かすと保存できず止まる'], steps: [
+      { id: 'drag-left-column-up', steps: [
         ['place', [0, 0, 0, 0, 0]], ['flush', [0]], ['place', [0, 0, 0, 1, 0]], ['flush', [0]], ['move', [0, 0, 0, 0, 0]], ['flush', [0]],
       ] },
-      { id: 'work-records-after-offline', known: ['F 通信が切れた後に作業時間で止まる'], steps: [
+      { id: 'work-records-after-offline', steps: [
         ['offline', [0]], ['touch', [0, 0, 1]], ['wait', [0, 1]], ['wait', [0, 1]], ['offline', [0]], ['flush', [0]],
       ] },
-      { id: 'decision-reply-lost', known: ['G 返事が届かなかった提案の採否が再送で止まる'], steps: [
+      { id: 'decision-reply-lost', steps: [
         ['ai', [0]], ['poll', [0]], ['touch', [0, 0, 1]], ['ghost', [0, 0]], ['flush', [0]], ['fault', [0, 1]],
         ['decide', [0, 0, 2]], ['flush', [0]], ['wait', [0, 0]],
       ] },
     ];
 
     it('replays fixed operation sequences', async () => {
-      const wanted = REPLAY ? (JSON.parse(REPLAY) as Array<{ id: string; steps: Step[] }>).map((r) => ({ ...r, known: null })) : FIXED;
+      const wanted = REPLAY ? (JSON.parse(REPLAY) as Array<{ id: string; steps: Step[] }>) : FIXED;
       const problems: string[] = [];
       for (const scenario of wanted) {
-        for (const key of Object.keys(known)) delete known[key];
         let failure: ReturnType<typeof describeFailure> | undefined;
         let screens: Screens | undefined;
         let thrown: unknown;
@@ -982,7 +957,6 @@ describe('procedure board operation sequences', () => {
           await teardown();
         }
         const outcomes = screens?.outcomes.join('') ?? '';
-        const found = Object.keys(known).sort();
         // 点検の道具の流し直しは、他の試験と同じ形(決まりの失敗は rule、準備などの失敗は error)で返す。
         if (REPLAY) {
           emit(!failure ? { type: 'replay', id: scenario.id, ok: true }
@@ -990,9 +964,7 @@ describe('procedure board operation sequences', () => {
               : { type: 'replay', id: scenario.id, error: failure.message });
         }
         if (failure) problems.push(`${scenario.id}: ${failure.message}`);
-        if (scenario.known && outcomes !== 'o'.repeat(scenario.steps.length)) problems.push(`${scenario.id}: outcomes ${outcomes}`);
-        // 直れば数えられなくなる(落とさない)。想定外の不具合が出た時だけ落とす。
-        if (scenario.known && found.some((rule) => !scenario.known!.includes(rule))) problems.push(`${scenario.id}: ${found.join()}`);
+        if (!REPLAY && outcomes !== 'o'.repeat(scenario.steps.length)) problems.push(`${scenario.id}: outcomes ${outcomes}`);
       }
       expect(problems).toEqual([]);
     }, 120_000);
@@ -1004,7 +976,6 @@ describe('procedure board operation sequences', () => {
     );
 
     it.skipIf(Boolean(REPLAY))('agrees with an independent model over random sequences', async () => {
-      for (const key of Object.keys(known)) delete known[key];
       Object.assign(stats, { commands: {}, saves: 0, refused: 0 });
       let runs = 0;
       let failure: ReturnType<typeof describeFailure> | null = null;
@@ -1034,7 +1005,7 @@ describe('procedure board operation sequences', () => {
       await active?.catch(() => undefined);
       const error = other ?? (result.failed && !failure ? String(result.errorInstance ?? 'failed').slice(0, 900) : null);
       emit({ type: 'random', seed: SEED, runs, saves: stats.saves, commands: stats.commands, refused: stats.refused,
-        known, interrupted: result.interrupted, failure, error });
+        interrupted: result.interrupted, failure, error });
       expect({ failure, error }).toEqual({ failure: null, error: null });
     }, 900_000);
 
