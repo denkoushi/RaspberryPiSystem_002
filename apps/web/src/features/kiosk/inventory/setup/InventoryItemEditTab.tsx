@@ -192,6 +192,16 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
     setPanel({ kind: 'none' });
   };
 
+  // 返事が届かず押し直しても二重に足さないよう、同じ区画・数は通るまで同じキーで送る。
+  const restockKeysRef = useRef(new Map<string, { quantity: number; key: string }>());
+  const restock = async (id: string, quantity: number) => {
+    const pendingKey = restockKeysRef.current.get(id);
+    const key = pendingKey?.quantity === quantity ? pendingKey.key : crypto.randomUUID();
+    restockKeysRef.current.set(id, { quantity, key });
+    await mutations.restock.mutateAsync({ id, quantity, idempotencyKey: key });
+    restockKeysRef.current.delete(id);
+  };
+
   const run = async (work: () => Promise<unknown>, message: string, next: Panel = { kind: 'none' }, target = 'place') => {
     setError(null);
     setErrorAt(target);
@@ -487,7 +497,7 @@ export function InventoryItemEditTab({ accessPassword }: { accessPassword: strin
                       const form = event.currentTarget;
                       const input = form.elements.namedItem('quantity') as HTMLInputElement;
                       const quantity = Number(input.value);
-                      void run(async () => { await mutations.restock.mutateAsync({ id: compartment.id, quantity, idempotencyKey: crypto.randomUUID() }); form.reset(); }, '補充しました', { kind: 'none' }, compartment.id);
+                      void run(async () => { await restock(compartment.id, quantity); form.reset(); }, '補充しました', { kind: 'none' }, compartment.id);
                     }}>
                       <label htmlFor={`restock-${compartment.id}`} className="whitespace-nowrap text-[15px] font-bold text-inv-muted">補充</label>
                       <button type="button" aria-label="1減らす" className={stepButton} disabled={pending} onClick={event => stepQuantity(event.currentTarget, 'quantity', -1)}>−</button>

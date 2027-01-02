@@ -456,7 +456,8 @@ describe('replaceItemTag', () => {
     tx.inventoryNfcTag.updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(replaceItemTag(db as never, 'comp-1', 'FREE', {})).rejects.toMatchObject({ statusCode: 409, message: 'このUIDは既に使用されています' });
     expect(tx.inventoryNfcTag.updateMany).toHaveBeenCalledWith({ where: { id: 't-free', compartmentId: null }, data: { compartmentId: 'comp-1' } });
-    expect(tx.inventoryNfcTag.update).not.toHaveBeenCalled();
+    // 先に外した今のタグは、同じトランザクションごと戻る。
+    expect(tx.inventoryNfcTag.update).toHaveBeenCalledExactlyOnceWith({ where: { id: 't-old' }, data: { compartmentId: null } });
     expect(tx.inventoryTransaction.create).not.toHaveBeenCalled();
   });
 

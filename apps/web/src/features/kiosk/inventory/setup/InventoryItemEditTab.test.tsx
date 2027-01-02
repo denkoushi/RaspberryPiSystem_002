@@ -130,6 +130,26 @@ describe('InventoryItemEditTab', () => {
     vi.mocked(useInventoryItems).mockImplementation(original);
   });
 
+  it('reuses the restock key until the same quantity succeeds', async () => {
+    const send = mutations.restock.mutateAsync;
+    send.mockRejectedValueOnce(new Error('届きません')).mockRejectedValueOnce(new Error('届きません'));
+    render(<InventoryItemEditTab accessPassword="2520" />);
+    fireEvent.click(screen.getByRole('button', { name: /治具A/ }));
+    const input = within(screen.getByRole('region', { name: '置き場所' })).getByLabelText('補充');
+    const press = async (value: string) => {
+      fireEvent.change(input, { target: { value } });
+      await act(async () => { fireEvent.submit(input.closest('form')!); });
+    };
+    await press('3');
+    await press('3');
+    await press('4');
+    await press('4');
+    const keys = send.mock.calls.map(([body]) => (body as { idempotencyKey: string }).idempotencyKey);
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[1]);
+    expect(keys[3]).not.toBe(keys[2]);
+  });
+
   it('saves and clears reorder points, restocks, and reports failures beside the drawer', async () => {
     render(<InventoryItemEditTab accessPassword="2520" />);
     fireEvent.click(screen.getByRole('button', { name: /治具A/ }));

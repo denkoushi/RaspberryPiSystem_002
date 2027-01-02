@@ -17,15 +17,6 @@
  * 番号で開く、メール取込の候補（登録・対象外・写真）、写真の回転・並べ替え・削除、単位・単価・品名・工具情報、
  * 棚の追加と削除・エリア名の変更、集計画面、同時に届く要求（順番に1件ずつ流す）、未送信の上限・
  * 20回や24時間での打ち切り、読み取り直後の確認（画面の写しから選んだ場合の再確認）、30秒の自動戻し。
- *
- * 今の実装のまま合格にしている決まり（不具合らしいもの。直したら模型も直す）:
- * - 管理画面の「修正」は、画面で見ていた数を送らない（RaspiInventoryPage.tsx の submitCorrection）。
- *   開いた後にキオスクで払い出されていても、そのまま上書きする。
- * - 設定画面の「補充」は押すたびに新しい idempotencyKey を作る（InventoryItemEditTab.tsx の補充フォーム）。
- *   返事だけを失って押し直すと二重に補充される。
- * - 一度外した品物タグ（交換で外れた古いタグ、削除した品物のタグ）へは「タグ交換」できず、400 になる
- *   （item-inventory-transactions.ts の replaceItemTag が、区画の今のタグを外す前に新しいタグへ区画を付け、
- *   compartmentId の一意制約に当たる）。区画登録での再利用は通る。
  */
 import { randomUUID } from 'node:crypto';
 
@@ -98,7 +89,7 @@ type Req =
   | { op: 'restock'; comp: string; quantity: number; key: string }
   | { op: 'point'; comp: string; point: number | null }
   | { op: 'ordered'; comp: string; ordered: boolean }
-  | { op: 'correction'; comp: string; desired: number }
+  | { op: 'correction'; comp: string; desired: number; expectedBefore: number }
   | { op: 'move'; comp: string; drawer: string }
   | { op: 'replaceTag'; comp: string; uid: string }
   | { op: 'bind'; item: number; drawer: string; uid: string; quantity: number }
@@ -115,6 +106,8 @@ type Shown = { id: string; item: number; drawer: string; stock: number; point: n
 type View = { comps: Shown[]; items: number[]; drawers: { id: string; no: number; empty: boolean }[]; tags: { id: string; kind: string }[]; history: Txn[] };
 type Terminal = {
   view: View; selected: Shown | null; restockMode: boolean; restockTagUid: string | null; last: Txn | null; queue: Req[];
+  /** 設定画面の「補充」で、まだ通った返事を受けていない分（区画ごと）。 */
+  restocks: Map<string, { quantity: number; key: string }>;
 };
 
 class Terminals {
@@ -123,7 +116,7 @@ class Terminals {
   readonly statusLog: number[] = [];
   private readonly terminals: Terminal[] = [0, 1, 2].map(() => ({
     view: { comps: [], items: [], drawers: [], tags: [], history: [] },
-    selected: null, restockMode: false, restockTagUid: null, last: null, queue: []
+    selected: null, restockMode: false, restockTagUid: null, last: null, queue: [], restocks: new Map()
   }));
   private scans = 0;
   private accepted = false;
@@ -224,6 +217,7 @@ class Terminals {
       case 'correction': {
         const c = comp(req.comp);
         if (!c) return refuse(404, '在庫区画が見つかりません');
+        if (c.stock !== req.expectedBefore) return refuse(409, '在庫が変わりました。もう一度数えてください');
         return { status: 200, apply: () => {
           const made = txn('CORRECTION', c, c.stock, req.desired);
           c.stock = req.desired;
@@ -242,8 +236,6 @@ class Terminals {
         const existing = w.tags.get(req.uid);
         const released = existing?.kind === 'ITEM' && !existing.comp;
         if (existing && existing.comp !== c.id && !released) return refuse(409, 'このUIDは既に使用されています');
-        // 不具合（冒頭を参照）: 区画には必ず今のタグがあり、外した古いタグへの付け替えは必ず失敗する。
-        if (released) return refuse(400, 'ユニーク制約違反: 不明なモデルのtargetが既に存在します。');
         return { status: 200, apply: () => {
           const old = tagOf(c.id);
           if (old && old !== req.uid) w.tags.get(old)!.comp = null;
@@ -323,7 +315,7 @@ class Terminals {
       case 'restock': return setup('POST', `compartments/${req.comp}/restock`, { plant, quantity: req.quantity, idempotencyKey: req.key });
       case 'point': return setup('PUT', `compartments/${req.comp}/reorder-point`, { plant, reorderPoint: req.point });
       case 'ordered': return setup('PUT', `compartments/${req.comp}/ordered`, { plant, ordered: req.ordered });
-      case 'correction': return setup('POST', 'corrections', { plant, compartmentId: req.comp, desiredQuantity: req.desired });
+      case 'correction': return setup('POST', 'corrections', { plant, compartmentId: req.comp, desiredQuantity: req.desired, expectedBeforeQuantity: req.expectedBefore });
       case 'move': return setup('PUT', `compartments/${req.comp}/location`, { plant, drawerId: req.drawer });
       case 'replaceTag': return setup('PUT', `compartments/${req.comp}/tag`, { plant, uid: req.uid });
       case 'bind': return setup('POST', 'compartments', {
@@ -540,7 +532,9 @@ class Terminals {
   /** 設定画面と管理画面の操作。通って返事が届けば、その端末の一覧が読み直される。 */
   private async setup(dev: number, req: Req, delivery: Delivery) {
     const result = await this.send(dev, req, delivery);
-    if (result !== 'lost' && result.ok) await this.refresh(dev);
+    // 管理画面の「修正」は、数が違うと断られたら一覧を読み直す。
+    if (result !== 'lost' && (result.ok || (req.op === 'correction' && result.conflict))) await this.refresh(dev);
+    return result;
   }
 
   async step([kind, values]: Step) {
@@ -591,7 +585,13 @@ class Terminals {
       case '未送信を送る': await this.flush(dev, delivery(a)); break;
       case '準備で補充': {
         const comp = pick(term.view.comps, a);
-        if (comp) await this.setup(dev, { op: 'restock', comp: comp.id, quantity: 1 + b % 5, key: randomUUID() }, delivery(c));
+        if (!comp) break;
+        const quantity = 1 + b % 5;
+        const pending = term.restocks.get(comp.id);
+        const key = pending?.quantity === quantity ? pending.key : randomUUID();
+        term.restocks.set(comp.id, { quantity, key });
+        const result = await this.setup(dev, { op: 'restock', comp: comp.id, quantity, key }, delivery(c));
+        if (result !== 'lost' && result.ok) term.restocks.delete(comp.id);
         break;
       }
       case '発注点': {
@@ -608,7 +608,7 @@ class Terminals {
       }
       case '数の修正': {
         const comp = pick(this.terminals[ADMIN]!.view.comps, a);
-        if (comp) await this.setup(ADMIN, { op: 'correction', comp: comp.id, desired: b % 10 }, delivery(c));
+        if (comp) await this.setup(ADMIN, { op: 'correction', comp: comp.id, desired: b % 10, expectedBefore: comp.stock }, delivery(c));
         break;
       }
       case '履歴の取消': {
@@ -683,12 +683,14 @@ const FIXED: [name: string, steps: Step[], outcomes: string, statuses: number[]]
   ['返事を失った払い出しは、送り直しても二重にならない', [['読む', [0, 0]], ['読む', [0, 2, 4]], ['読む', [0, 3]]], '-oo', [200, 200, 200]],
   ['古い表示のまま数を押すと断り、読み直してから払い出す', [['一覧から選ぶ', [0, 0]], ['一覧から選ぶ', [1, 0]], ['数を押す', [0, 0]],
     ['数を押す', [1, 0]], ['数を押す', [1, 0]]], '--o-o', [200, 409, 200]],
-  ['管理画面の修正は、開いた後の払い出しを上書きする', [['読む', [0, 0]], ['読む', [0, 3]], ['数の修正', [0, 0, 5]]], '-oo', [200, 200]],
-  ['準備の補充は、返事を失って押し直すと二重になる', [['準備で補充', [0, 0, 0, 4]], ['準備で補充', [0, 0, 0]]], 'oo', [200, 200]],
+  ['管理画面の修正は、開いた後に払い出されていると断り、読み直してからは通る', [['読む', [0, 0]], ['読む', [0, 3]], ['数の修正', [0, 0, 5]],
+    ['数の修正', [0, 0, 5]]], '-o-o', [200, 409, 200]],
+  ['準備の補充は、返事を失って押し直しても二重にならない', [['準備で補充', [0, 0, 0, 4]], ['準備で補充', [0, 0, 0]]], 'oo', [200, 200]],
   ['未送信のまま品物を削除し、後で送る', [['読む', [0, 0]], ['読む', [0, 2, 3]], ['品物の削除', [1, 0]], ['未送信を送る', [0]]], '-oo-', [200, 400]],
   ['タグを付け替えた後、古い一覧の区画に補充タグと数量タグ', [['開き直す', [0]], ['タグ交換', [1, 0, 5]], ['読む', [0, 4]],
     ['一覧から選ぶ', [0, 0]], ['読む', [0, 2]]], '-o---', [200, 400]],
-  ['交換で外した古いタグへは戻せない', [['開き直す', [0]], ['タグ交換', [0, 0, 5]], ['タグ交換', [0, 0, 0]]], '-o-', [200, 400]]
+  ['交換で外した古いタグへ戻せる', [['開き直す', [0]], ['タグ交換', [0, 0, 5]], ['タグ交換', [0, 0, 0]]], '-oo', [200, 200]],
+  ['削除した品物のタグへ付け替えられる', [['開き直す', [0]], ['品物の削除', [0, 0]], ['タグ交換', [0, 0, 0]]], '-oo', [200, 200]]
 ];
 
 let run = 0;

@@ -139,6 +139,25 @@ describe('RaspiInventoryPage response shapes', () => {
     expect(screen.getByText('選択した棚の引き出し番号は登録済みです。')).toBeInTheDocument();
   });
 
+  it('sends the stock it showed with a correction and reloads when the server refuses it', async () => {
+    const correct = mutations.correction.mutateAsync;
+    correct.mockReset().mockRejectedValueOnce({ response: { status: 409, data: { message: '在庫が変わりました。もう一度数えてください' } } });
+    arrange();
+    const refetch = vi.fn();
+    vi.mocked(useInventoryItems).mockReturnValue({ data: [registeredItem], refetch } as never);
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    try {
+      render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
+      fireEvent.change(screen.getByLabelText('修正後在庫'), { target: { value: '6' } });
+      fireEvent.click(screen.getByRole('button', { name: '修正' }));
+      await vi.waitFor(() => expect(correct).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 6, expectedBeforeQuantity: 4 }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('在庫が変わりました');
+      expect(refetch).toHaveBeenCalled();
+    } finally {
+      confirm.mockRestore();
+    }
+  });
+
   it('deletes a registered item after confirmation', async () => {
     const deleteItem = mutations.deleteItem.mutateAsync;
     deleteItem.mockClear();
@@ -280,7 +299,7 @@ describe('RaspiInventoryPage response shapes', () => {
       expect(correctionButton).toBeEnabled();
       expect(correctionButton).toHaveClass('bg-sky-600');
       fireEvent.click(correctionButton);
-      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0 }));
+      await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0, expectedBeforeQuantity: 4 }));
     } finally {
       confirm.mockRestore();
     }
