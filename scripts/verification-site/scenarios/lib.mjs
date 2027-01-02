@@ -9,6 +9,7 @@ import { BOARD, deviceOf, keyOf, openTerminal } from '../terminals.mjs';
 export const OUT = process.env.OUT_DIR ?? '/out';
 export { BOARD };
 export const INSPECTIONS = '/kiosk/part-measurement/self-inspection';
+export const LOGIN_PATH = '/login';
 const PORTS = { sendai01: 4511, stonebase01: 4512, sessaku01: 4513, kensakumain: 4514, aiwa: 4515, mac: 4516 };
 
 // ---- 手順の記録 ----
@@ -45,13 +46,15 @@ export function finish(script) {
 }
 
 // ---- 端末 ----
+export const IGNORED_CONSOLE_ERROR_RE = /ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/;
+
 // 4xx/5xx・通信の失敗・pageerror・console の error を events.jsonl に残す
 function watch(dev, page) {
   page.on('response', (r) => r.status() >= 400 && note({ dev, kind: 'http', status: r.status(), method: r.request().method(), url: r.url().replace(/clientKey=[^&]*/, '') }));
   const outside = (u) => !/^https?:\/\/(127\.0\.0\.1|localhost)[:/]/.test(u);
   page.on('requestfailed', (r) => !outside(r.url()) && note({ dev, kind: 'requestfailed', url: r.url(), error: r.failure()?.errorText }));
   page.on('pageerror', (e) => note({ dev, kind: 'pageerror', message: String(e) }));
-  page.on('console', (m) => m.type() === 'error' && !/ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED/.test(m.text()) && note({ dev, kind: 'console', text: m.text().slice(0, 300) }));
+  page.on('console', (m) => m.type() === 'error' && !IGNORED_CONSOLE_ERROR_RE.test(m.text()) && note({ dev, kind: 'console', text: m.text().slice(0, 300) }));
 }
 
 /** 偽の NFC エージェント。実機と同じく、タグを読んだときの1件だけを流す(つながった直後に何も流さない) */
@@ -128,7 +131,7 @@ export async function openAdmin(dev, path, ready) {
       await dev.page.getByLabel('パスワード').fill(process.env.ADMIN_PASSWORD);
       await dev.page.getByRole('checkbox').check(); // 「7日間…維持する」。付けないと、開き直すたびにログアウトする
       await dev.page.getByRole('button', { name: 'ログイン' }).click();
-      await until('ログイン', () => dev.page.url(), (u) => !u.includes('/login'), 30_000);
+      await until('ログイン', () => dev.page.url(), (u) => !u.includes(LOGIN_PATH), 30_000);
     } catch { throw new Error('流せず: admin でログインできない'); } // 元のエラーには入力値が出ることがあるので捨てる
     // ログインすると、元の画面へ自動で戻る
   }
