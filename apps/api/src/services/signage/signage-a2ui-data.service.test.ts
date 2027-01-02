@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { PartMeasurementSheetService } from '../part-measurement/part-measurement-sheet.service.js';
 import { SignageA2uiDataService } from './signage-a2ui-data.service.js';
 import { parseSignageA2uiProposal, type SignageA2uiProposal } from './signage-a2ui.js';
 
@@ -33,5 +34,18 @@ describe('live A2UI source bindings', () => {
     expect(parseSignageA2uiProposal({ ...proposal, bindings: [...proposal.bindings!, ...proposal.bindings!] })).toBeUndefined();
     expect(parseSignageA2uiProposal({ ...proposal, bindings: [{ ...proposal.bindings![0], select: '/__proto__/value' }] })).toBeUndefined();
     expect(parseSignageA2uiProposal({ ...proposal, bindings: [{ ...proposal.bindings![0], format: 'image' }] })).toBeUndefined();
+  });
+
+  it('leaves out measurement cells whose value was cleared', async () => {
+    const row = (pieceIndex: number, value: string | null) => ({ pieceIndex, templateItemId: 'item', value });
+    const getById = vi.spyOn(PartMeasurementSheetService.prototype, 'getById').mockResolvedValue({
+      status: 'DRAFT', invalidatedAt: null, results: [row(2, '3'), row(0, null), row(1, '2')], template: { items: [] },
+    } as unknown as Awaited<ReturnType<PartMeasurementSheetService['getById']>>);
+    try {
+      const data = await new SignageA2uiDataService().readSource({ kind: 'part_measurement', id: 'sheet' });
+      expect(data.results).toEqual([row(1, '2'), row(2, '3')]);
+    } finally {
+      getById.mockRestore();
+    }
   });
 });

@@ -55,7 +55,7 @@ export class SignageA2uiDataService {
       if (sheet.invalidatedAt || !['DRAFT', 'FINALIZED'].includes(sheet.status)) throw new Error('表示元の測定記録は無効です');
       return JSON.parse(JSON.stringify({
         status: sheet.status, fseiban: sheet.fseiban, fhincd: sheet.fhincd, fhinmei: sheet.fhinmei,
-        results: [...sheet.results].sort((a, b) => a.pieceIndex - b.pieceIndex || a.templateItemId.localeCompare(b.templateItemId)), items: sheet.template?.items ?? [],
+        results: sheet.results.filter((row) => row.value !== null).sort((a, b) => a.pieceIndex - b.pieceIndex || a.templateItemId.localeCompare(b.templateItemId)), items: sheet.template?.items ?? [],
       })) as Record<string, unknown>;
     }
     if (source.kind === 'self_inspection') {
