@@ -493,6 +493,7 @@ describe('procedure board operation sequences', () => {
           }
           continue;
         }
+        if (status >= 400) throw new Error(`決まりH[${status} ${label}] 画面の操作が断られた: ${reply.message}`);
         if (status >= 300) continue;
         if (method === 'PUT') {
           stats.saves += 1;
@@ -605,10 +606,11 @@ describe('procedure board operation sequences', () => {
       constructor() { current.executed = this.executed; current.flagged.clear(); }
 
       async step(step: Step) {
+        // 途中で落ちた時も流し直せるように、動かす前に手順へ入れる。
+        this.executed.push(step);
         const ran = await this.run(step);
         this.outcomes.push(ran ? 'o' : '-');
-        if (!ran) return;
-        this.executed.push(step);
+        if (!ran) { this.executed.pop(); return; }
         stats.commands[step[0]] = (stats.commands[step[0]] ?? 0) + 1;
         inspectStops();
         // 既知として数えた 400 は照合から外す(断られた操作は保存されないので模型も変えない)。
@@ -725,7 +727,7 @@ describe('procedure board operation sequences', () => {
             if (!ready || !item) return false;
             const base = take(pages, item.itemId);
             const target = dropTarget(base, e % base.length);
-            const from = this.position(pages, item.itemId);
+            const from = this.position(draft, item.itemId);
             touch(item.materialId);
             const moved = item;
             return editLayout(terminal, { label: 'item_moved', apply: (p) => put(p, moved, target) },
@@ -751,7 +753,7 @@ describe('procedure board operation sequences', () => {
               style: textKind === 'title' ? 'heading' : textKind === 'subtitle' ? 'subheading' : 'body',
             };
             const page = c % pages.length + 1;
-            const position = d % 2 && item ? this.position(pages, item.itemId) : undefined;
+            const position = d % 2 && item ? this.position(draft, item.itemId) : undefined;
             const selected = position?.page === page ? position : undefined;
             const target = { page, row: selected ? selected.row + 1 : textKind === 'title' ? 0 : pages[page - 1]!.length, col: 0, index: 0, mode: 'row' };
             as(terminal, () => session.busy(true));
@@ -794,7 +796,7 @@ describe('procedure board operation sequences', () => {
           }
           case 'duplicate': {
             if (!ready || !item) return false;
-            const position = this.position(pages, item.itemId);
+            const position = this.position(draft, item.itemId);
             const copy = { ...item, itemId: randomUUID() };
             const target = { page: position.page, row: position.row + 1, col: 0, index: 0, mode: 'row' };
             return editLayout(terminal, { label: 'item_duplicated', apply: (p) => put(p, copy, target) },
@@ -828,7 +830,7 @@ describe('procedure board operation sequences', () => {
             if (!ready) return false;
             const total = pages.length;
             const page = c % total + 1;
-            const op = b % 3 === 0 ? (total < 20 ? { type: 'page_added' as const, payload: { page: total + 1 } } : null)
+            const op = b % 3 === 0 ? (total < this.web.MAX_PAGES ? { type: 'page_added' as const, payload: { page: total + 1 } } : null)
               : b % 3 === 1 ? (total > 1 ? { type: 'page_removed' as const, payload: { page } } : null)
               : (total > 1 ? { type: 'page_moved' as const, payload: { from: page, to: (page + d % (total - 1)) % total + 1 } } : null);
             if (!op) return false;
@@ -913,21 +915,13 @@ describe('procedure board operation sequences', () => {
       private web!: any;
       use(real: any) { this.web = real; return this; }
 
-      private position(pages: Layout, itemId: string) {
-        for (const [page, rows] of pages.entries()) {
-          for (const [row, line] of rows.entries()) {
-            for (const [col, list] of line.cols.entries()) {
-              const index = list.findIndex((i) => i.itemId === itemId);
-              if (index >= 0) return { page: page + 1, row, col, index };
-            }
-          }
-        }
-        throw new Error('item not found');
+      private position(layout: any, itemId: string) {
+        return this.web.boardItems(layout).find((entry: any) => entry.item.itemId === itemId)!.at;
       }
 
       private placeReal(layout: any, item: Item, target: any) {
         const next = this.web.placeItem(layout, item, target);
-        return { layout: next, to: this.position(pagesOf(next), item.itemId) };
+        return { layout: next, to: this.position(next, item.itemId) };
       }
 
       private checkDismissed(suggestions: any, model: Model) {
@@ -976,18 +970,25 @@ describe('procedure board operation sequences', () => {
         for (const key of Object.keys(known)) delete known[key];
         let failure: ReturnType<typeof describeFailure> | undefined;
         let screens: Screens | undefined;
+        let thrown: unknown;
         try {
           await setup();
           screens = await newScreens();
           for (const step of scenario.steps) await screens.step(step);
         } catch (error) {
+          thrown = error;
           failure = describeFailure(error, screens?.executed ?? []);
         } finally {
           await teardown();
         }
         const outcomes = screens?.outcomes.join('') ?? '';
         const found = Object.keys(known).sort();
-        emit({ type: 'replay', id: scenario.id, ok: !failure, outcomes, known: found, failure: failure ?? null });
+        // 点検の道具の流し直しは、他の試験と同じ形(決まりの失敗は rule、準備などの失敗は error)で返す。
+        if (REPLAY) {
+          emit(!failure ? { type: 'replay', id: scenario.id, ok: true }
+            : isDefect(thrown, screens?.executed ?? []) ? { type: 'replay', id: scenario.id, ok: false, rule: failure.rule, message: failure.message }
+              : { type: 'replay', id: scenario.id, error: failure.message });
+        }
         if (failure) problems.push(`${scenario.id}: ${failure.message}`);
         if (scenario.known && outcomes !== 'o'.repeat(scenario.steps.length)) problems.push(`${scenario.id}: outcomes ${outcomes}`);
         // 直れば数えられなくなる(落とさない)。想定外の不具合が出た時だけ落とす。
