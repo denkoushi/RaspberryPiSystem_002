@@ -10,7 +10,7 @@
  */
 import { defineOperationSequences } from './operation-sequence-harness.js';
 import {
-  REMAINING_PROCESSING, expectedSaved, openScheduleWorld, readSaved, selectKinds,
+  PRIORITY_REORDER, REMAINING_PROCESSING, expectedSaved, openScheduleWorld, readSaved, selectKinds,
   type Model, type ScheduleWorld,
 } from './schedule-operation-sequences.world.js';
 
@@ -41,6 +41,11 @@ defineOperationSequences<Model, ScheduleWorld>({
       name: '納期管理で部品の処理を消しても、行に残った処理が有効になる',
       steps: [['rowType', [0, 2, 1]], ['partType', [1, 0, 1, 0]]],
       known: [REMAINING_PROCESSING],
+    },
+    {
+      name: '保存した部品の優先順を入れ替えて保存すると 400 になり、前の順が残る',
+      steps: [['priorities', [0, 0, 3]], ['priorities', [0, 0, 2]]],
+      known: [PRIORITY_REORDER],
     },
   ],
 });

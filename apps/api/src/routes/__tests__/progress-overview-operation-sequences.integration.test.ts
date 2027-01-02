@@ -9,7 +9,7 @@
  */
 import { defineOperationSequences } from './operation-sequence-harness.js';
 import {
-  expectedSaved, SPLIT_PROCESSING, openScheduleWorld, readSaved, selectKinds,
+  expectedSaved, DUE_TARGET_RACE, SPLIT_PROCESSING, openScheduleWorld, readSaved, selectKinds,
   type Model, type ScheduleWorld,
 } from './schedule-operation-sequences.world.js';
 
@@ -59,7 +59,7 @@ defineOperationSequences<Model, ScheduleWorld>({
     seed: process.env.PROGRESS_OVERVIEW_SEQUENCE_SEED, runs: process.env.PROGRESS_OVERVIEW_SEQUENCE_RUNS, maxCommands: process.env.PROGRESS_OVERVIEW_SEQUENCE_MAX_COMMANDS,
     timeLimit: process.env.PROGRESS_OVERVIEW_SEQUENCE_TIME_LIMIT_MS, replay: process.env.PROGRESS_OVERVIEW_SEQUENCE_REPLAY,
   },
-  kinds: selectKinds(['searchReload', 'searchSave', 'completion', 'toggle', 'seibanDue', 'typeDue', 'partType', 'rowType', 'resourceCategories', 'splitProcessing']),
+  kinds: selectKinds(['searchReload', 'searchSave', 'completion', 'toggle', 'seibanDue', 'typeDue', 'partType', 'rowType', 'resourceCategories', 'splitProcessing', 'splitDueDate']),
   open: () => openScheduleWorld(readOverview, expectedOverview),
   fixed: [
     {
@@ -73,6 +73,11 @@ defineOperationSequences<Model, ScheduleWorld>({
       name: '行の処理の解除の途中に処理ごとの納期が入ると、行の一部だけに納期が入る',
       steps: [['rowType', [0, 1, 1]], ['splitProcessing', [0]]],
       known: [SPLIT_PROCESSING],
+    },
+    {
+      name: '処理ごとの納期の保存の途中に処理が解除されると、成功でも行に納期が付かない',
+      steps: [['rowType', [0, 0, 1]], ['typeDue', [0, 0, 1, 1, 0]], ['splitDueDate', [0]]],
+      known: [DUE_TARGET_RACE],
     },
   ],
 });

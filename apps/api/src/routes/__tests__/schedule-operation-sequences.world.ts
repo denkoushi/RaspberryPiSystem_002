@@ -15,6 +15,12 @@ export const REMAINING_PROCESSING = '決まりC[部品の処理を消しても�
 /** 行の処理の保存は、部品の処理と行の処理を別々に確定する。 */
 export const SPLIT_PROCESSING = '決まりP2[行の処理の保存が2段階で確定し、間の操作で行の一部だけが書き換わる]';
 
+/** 部品の優先順は1件ずつ書き換えるため、保存済みの順位を入れ替えると順位の重複禁止に当たって 400 になる。 */
+export const PRIORITY_REORDER = '決まりK[部品の優先順を入れ替えて保存すると 400 になり保存できない]';
+
+/** 処理ごとの納期の保存は、対象の行があるかの確認と行への書き込みの間を他の処理種別の保存と直列にしない。 */
+export const DUE_TARGET_RACE = '決まりP4[処理ごとの納期の保存中に処理種別が変わると、成功の返事でも行に納期が付かない]';
+
 const NOTES = ['', 'メモA', ' メモB ', '改行\nあり', 'あ'.repeat(100), 'x'.repeat(101)];
 const DATES = ['', '2027-02-01', '2027-03-15', '2027-03-15', '2027-02-30', 'abc'];
 const TYPES = ['', '塗装', 'LSLH', 'その他01', '不明'];
@@ -249,6 +255,15 @@ const setPartType = (world: ScheduleWorld, m: Model, fhincd: string, type: strin
 const countRemaining = (world: ScheduleWorld, m: Model, fhincd: string, type: string) => {
   if (!type && rowIndexes(world, (r) => r.fhincd === fhincd).some((i) => m.rows[i]!.type)) countKnown(REMAINING_PROCESSING);
 };
+/** 新しい順に残る部品の順位は残したまま先頭から書き換え、他の部品がまだ持つ順位を書くと全体が失敗する。 */
+const priorityCollides = (saved: string[], next: string[]) => {
+  const ranks = new Map(saved.flatMap((p, i) => (next.includes(p) ? [[p, i + 1] as const] : [])));
+  return next.some((p, i) => {
+    if ([...ranks].some(([other, rank]) => other !== p && rank === i + 1)) return true;
+    ranks.set(p, i + 1);
+    return false;
+  });
+};
 const typeAllowed = (m: Model, t: number, type: string) => type === '' || (m.options[t]?.[type] ?? OPTION_CODES.includes(type));
 
 export const kinds: Record<string, K> = {
@@ -420,17 +435,26 @@ export const kinds: Record<string, K> = {
     const present = unique(rowIndexes(w, (r) => r.seiban === s).flatMap((i) => effectiveType(w, model, i) ?? []));
     const type = present.length && (v[2] ?? 0) % 4 ? pick(present, v[3]) : pick(['塗装', 'LSLH'], v[3]);
     const dueDate = pick(DATES, v[1]);
+    let status = 200;
+    const targetsOf = (m: Model) => rowIndexes(w, (r) => r.seiban === s).filter((i) => effectiveType(w, m, i) === type);
+    const check = (m: Model) => {
+      status = !validDate(dueDate) ? 400 : targetsOf(m).length ? 200 : 404;
+      return status;
+    };
+    const write = (m: Model) => {
+      if (status !== 200) return status;
+      if (dueDate) m.typeDue[`${s}|${type}`] = dueDate;
+      else delete m.typeDue[`${s}|${type}`];
+      for (const i of targetsOf(m)) m.rows[i]!.due = dueDate || m.seibanDue[s] || null;
+      return status;
+    };
     return { told: `処理ごとの納期(端末${t} 製番${s} ${type} ${dueDate})`,
       send: () => w.call(t, 'PUT', `/due-management/seiban/${w.seibans[s]}/processing/${encodeURIComponent(type)}/due-date`, { dueDate }),
       apply: (m) => {
-        if (!validDate(dueDate)) return 400;
-        const targets = rowIndexes(w, (r) => r.seiban === s).filter((i) => effectiveType(w, m, i) === type);
-        if (!targets.length) return 404;
-        if (dueDate) m.typeDue[`${s}|${type}`] = dueDate;
-        else delete m.typeDue[`${s}|${type}`];
-        for (const i of targets) m.rows[i]!.due = dueDate || m.seibanDue[s] || null;
-        return 200;
-      } };
+        check(m);
+        return write(m);
+      },
+      split: { rule: DUE_TARGET_RACE, phases: [check, write] } };
   } },
   partType: { weight: 3, op: (w, _m, t, v) => {
     const s = (v[0] ?? 0) % 2;
@@ -467,7 +491,12 @@ export const kinds: Record<string, K> = {
       send: () => w.call(t, 'PUT', `/due-management/seiban/${w.seibans[s]}/part-priorities`, { orderedFhincds }, { 'x-due-management-token': w.token[t]! }),
       apply: (m) => {
         if (orderedFhincds.some((p) => !w.rows.some((r) => r.seiban === s && r.fhincd === p))) return 400;
-        m.priorities[`${t}|${s}`] = unique(orderedFhincds);
+        const next = unique(orderedFhincds);
+        if (priorityCollides(m.priorities[`${t}|${s}`] ?? [], next)) {
+          countKnown(PRIORITY_REORDER);
+          return 400;
+        }
+        m.priorities[`${t}|${s}`] = next;
         return 200;
       } };
   } },
@@ -521,6 +550,18 @@ export const kinds: Record<string, K> = {
   }) },
 };
 
+/** DB の中でロック待ちの数が count になるまで待つ。 */
+const waitForLocks = async (count: number) => {
+  const { prisma: db } = await import('../../lib/prisma.js');
+  for (let i = 0; i < 100; i += 1) {
+    const [found] = await db.$queryRaw<Array<{ count: bigint }>>`
+      SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+    if (Number(found!.count) >= count) return;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('行の押さえ待ちが起きない');
+};
+
 /**
  * 行1の備考の行を DB の側で押さえ、行の処理の解除を部品側の確定後で止めてから、処理ごとの納期を送る。
  * 行0・1（同じ部品、行1にも処理あり）が前提。順に処理した結果なら、両方の行に納期が入るか、404になる。
@@ -529,22 +570,13 @@ kinds.splitProcessing = { weight: 0, op: (w) => ({
   told: '行の処理の解除の途中に処理ごとの納期を送る', once: true, solo: true,
   send: async () => {
     const { prisma: db } = await import('../../lib/prisma.js');
-    const waiting = async (count: number) => {
-      for (let i = 0; i < 100; i += 1) {
-        const [found] = await db.$queryRaw<Array<{ count: bigint }>>`
-          SELECT count(*) AS count FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'`;
-        if (Number(found!.count) >= count) return;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      throw new Error('行の押さえ待ちが起きない');
-    };
     const sent: Array<Promise<Out>> = [];
     await db.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM "ProductionScheduleRowNote" WHERE "csvDashboardRowId" = ${w.rows[1]!.id} FOR UPDATE`;
       sent.push(w.call(0, 'PUT', `/${w.rows[1]!.id}/processing`, { processingType: '' }));
-      await waiting(1);
+      await waitForLocks(1);
       sent.push(w.call(1, 'PUT', `/due-management/seiban/${w.seibans[0]}/processing/${encodeURIComponent('塗装')}/due-date`, { dueDate: '2027-02-01' }));
-      await waiting(2);
+      await waitForLocks(2);
     }, { timeout: 10000 });
     const outs = await Promise.all(sent);
     return outs.find((o) => o.status !== 200) ?? outs[1]!;
@@ -555,6 +587,33 @@ kinds.splitProcessing = { weight: 0, op: (w) => ({
     m.typeDue['0|塗装'] = '2027-02-01';
     m.rows[1] = { ...m.rows[1]!, type: null, due: '2027-02-01' };
     countKnown(SPLIT_PROCESSING);
+    return 200;
+  },
+}) };
+
+/**
+ * 処理ごとの納期の記録を DB の側で押さえ、対象の行の確認後で保存を止めてから、行の処理を解除する。
+ * 行0の処理が塗装で、製番0の塗装の納期が 2027-02-01 で保存済みなのが前提。順に処理した結果なら、行の納期が変わるか、404になる。
+ */
+kinds.splitDueDate = { weight: 0, op: (w) => ({
+  told: '処理ごとの納期の保存の途中に行の処理を解除する', once: true, solo: true,
+  send: async () => {
+    const { prisma: db } = await import('../../lib/prisma.js');
+    const sent: Array<Promise<Out>> = [];
+    await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM "ProductionScheduleSeibanProcessingDueDate" WHERE "fseiban" = ${w.seibans[0]} FOR UPDATE`;
+      sent.push(w.call(1, 'PUT', `/due-management/seiban/${w.seibans[0]}/processing/${encodeURIComponent('塗装')}/due-date`, { dueDate: '2027-03-15' }));
+      await waitForLocks(1);
+      await w.call(0, 'PUT', `/${w.rows[0]!.id}/processing`, { processingType: '' });
+    }, { timeout: 10000 });
+    return sent[0]!;
+  },
+  apply: (m) => {
+    // 直っていないあいだの結果: 記録だけが新しい納期になり、どの行の納期も変わらないまま成功が返る。
+    delete m.partType[w.fhincds[0]!];
+    m.rows[0] = { ...m.rows[0]!, type: null };
+    m.typeDue['0|塗装'] = '2027-03-15';
+    countKnown(DUE_TARGET_RACE);
     return 200;
   },
 }) };
