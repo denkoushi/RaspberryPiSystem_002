@@ -342,6 +342,15 @@ class ReleaseImageWorkflowTests(unittest.TestCase):
 
         self.assertLess(build_boundary, removal)
         self.assertLess(removal, compile_index)
+        instruction = API_DOCKERFILE[removal : API_DOCKERFILE.index("\n\n", removal)]
+        for fragment in (
+            "-name __tests__",
+            "-path apps/api/src/test",
+            "-name '*.test.ts'",
+            "-name '*.spec.ts'",
+            "-exec rm -rf {} +",
+        ):
+            self.assertIn(fragment, instruction)
 
     def test_api_runtime_uses_only_required_production_dependencies(self) -> None:
         runtime_boundary = API_DOCKERFILE.index("FROM api-runtime AS api")
