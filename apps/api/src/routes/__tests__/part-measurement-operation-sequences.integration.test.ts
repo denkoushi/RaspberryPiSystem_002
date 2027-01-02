@@ -11,7 +11,8 @@
  *   決まりB[同じ測定対象に同じテンプレの生きた記録表は1枚](同時に照会した時)
  *   決まりG[無効化は1回だけ成功する](同時に押した時)
  *   決まりJ[同時に開いた片方も断られない](測定対象のセッションがまだ無い時に同時に照会すると、片方が
- *     PartMeasurementSession_unique_business_key の P2002 で 400。この形で片方だけ成功する時に限る。
+ *     PartMeasurementSession_unique_business_key の P2002 で 400、
+ *     セッションがある時は同じテンプレの 409。片方だけ成功する時に限る。
  *     画面は再送せず、エラー文を出して照会画面に残る)
  *
  * 画面にない送り方(代わりに使うもの):
@@ -824,10 +825,10 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           const duplicated: number[] = [];
           responses.forEach((res, i) => {
             const body = res.json();
-            if (res.statusCode === 409) return;
             if (
-              res.statusCode === 400 && body.errorCode === 'P2002' &&
-              body.details?.driverAdapterError?.cause?.constraint?.index === 'PartMeasurementSession_unique_business_key'
+              (res.statusCode === 409 && body.errorCode === 'PART_MEASUREMENT_TEMPLATE_ALREADY_IN_SESSION') ||
+              (res.statusCode === 400 && body.errorCode === 'P2002' &&
+                body.details?.driverAdapterError?.cause?.constraint?.index === 'PartMeasurementSession_unique_business_key')
             ) {
               duplicated.push(i);
               stats.refused += 1;
@@ -841,7 +842,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           expect(created.length, '決まりH[同時に開いても表はできる]').toBeGreaterThan(0);
           if (created.length > 1) this.known(COUNT_ONLY.B, created.map((c) => c[1]).join());
           if (duplicated.length > 0) {
-            expect([duplicated.length, created.length], '決まりH[重複キーで断るのは片方だけで、もう片方は表ができる]').toEqual([1, 1]);
+            expect([duplicated.length, created.length], '決まりH[重複で断るのは片方だけで、もう片方は表ができる]').toEqual([1, 1]);
             this.known(COUNT_ONLY.J, created[0]![1]);
           }
           for (const i of [0, 1]) {
@@ -864,6 +865,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
           );
           const ok = responses.filter((r) => r.statusCode === 200).length;
           expect(ok, '決まりH[同時の無効化は少なくとも1回成功する]').toBeGreaterThan(0);
+          for (const r of responses) if (r.statusCode !== 200) expect(r.statusCode, `決まりA[返事が模型どおり] 同時の無効化: ${r.body.slice(0, 200)}`).toBe(400);
           if (ok > 1) this.known(COUNT_ONLY.G, found[0]);
           found[1].status = 'INVALIDATED';
           for (const x of this.terminals) x.edit = undefined;
@@ -880,7 +882,7 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
         quantity: r.quantity,
         employee: r.employeeId !== null,
         lock: r.status === 'DRAFT' && r.editLockClientDeviceId ? this.terminals.findIndex((x) => x.deviceId === r.editLockClientDeviceId) : null,
-        results: r.results.map((x) => `${x.pieceIndex}:${x.templateItemId}=${x.value === null ? '' : String(x.value)}`).sort()
+        results: r.results.map((x) => `${web.resultKey(x.pieceIndex, x.templateItemId)}=${x.value === null ? '' : String(x.value)}`).sort()
       }]));
       const expected = Object.fromEntries([...this.sheets].map(([id, m]) => [id, {
         status: m.status,
@@ -975,7 +977,11 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
               else if (!last || steps.length <= last.steps.length) last = { steps, error };
               throw error;
             }
-          }).then(() => undefined);
+          }).then(() => undefined, (error: unknown) => {
+            // 準備の段階の失敗は上の受け口を通らないので、ここで拾う。
+            if (!last && !other) other = error;
+            throw error;
+          });
           active = running;
           return running;
         }),
