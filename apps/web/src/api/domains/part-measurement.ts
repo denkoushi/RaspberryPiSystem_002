@@ -124,7 +124,7 @@ export async function patchPartMeasurementSheet(
     results?: Array<{ pieceIndex: number; templateItemId: string; value?: string | number | null }>;
     base?: {
       quantities?: Array<number | null>;
-      results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null> }>;
+      results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null>; savedAt?: string }>;
     };
   },
   clientKey?: string
@@ -157,7 +157,7 @@ export async function patchInspectionDrawingEvaluationSheet(
     employeeTagUid?: string | null;
     clearEmployee?: boolean;
     results?: Array<{ pieceIndex: 0; templateItemId: string; value?: string | number | null }>;
-    base?: { results: Array<{ pieceIndex: 0; templateItemId: string; values: Array<string | null> }> };
+    base?: { results: Array<{ pieceIndex: 0; templateItemId: string; values: Array<string | null>; savedAt?: string }> };
   },
   clientKey?: string
 ): Promise<PartMeasurementSheetWithSession> {

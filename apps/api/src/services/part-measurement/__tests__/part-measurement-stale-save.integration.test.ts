@@ -159,6 +159,37 @@ describe('古い画面の保存は別の端末の値を消さない', () => {
     await expectConflict(id, a, write(0, '4', ['1', '3']), { cells: [cell(0, '1')] });
   });
 
+  it.each([
+    ['値のある欄', '1'],
+    ['空の欄', null]
+  ])('保存が届かなかった後、別の端末が別の欄だけを保存していれば通す(%s)', async (_name, saved) => {
+    const id = await newSheet();
+    if (saved) await service.patch(id, write(0, saved, [null]), a);
+    const row = await prisma.partMeasurementResult.findFirst({ where: { sheetId: id } });
+    await expire(id);
+    await service.patch(id, write(1, '9', [null]), b);
+    await expire(id);
+    // 2 は届いていない。画面は、知っている値に「保存済みの値と、送った 2」を持つ。
+    const { results, base } = write(0, '3', [saved, '2']);
+    await service.patch(id, { results, base: { results: base!.results.map((r) => ({ ...r, savedAt: row?.updatedAt.toISOString() })) } }, a);
+    expect((await state(id)).values).toEqual({ '0:0': 3, '0:1': 9 });
+  });
+
+  it('応答を失った後に別の端末が元の値へ戻していれば、自分が占有し直した後でも断る', async () => {
+    const id = await newSheet();
+    await service.patch(id, write(0, '1', [null]), a);
+    const row = await prisma.partMeasurementResult.findFirstOrThrow({ where: { sheetId: id } });
+    await service.patch(id, write(0, '2', ['1']), a);
+    await expire(id);
+    await service.patch(id, write(0, '1', ['2']), b);
+    await expire(id);
+    await service.patch(id, { results: [] }, a);
+    const { results, base } = write(0, '3', ['1', '2']);
+    await expectConflict(id, a, {
+      results, base: { results: base!.results.map((r) => ({ ...r, savedAt: row.updatedAt.toISOString() })) }
+    }, { cells: [cell(0, '1')] });
+  });
+
   it('10.0 と 10 は同じ値として扱う', async () => {
     const id = await newSheet();
     await service.patch(id, write(0, '10', [null]), a);

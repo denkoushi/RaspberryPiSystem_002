@@ -100,7 +100,8 @@ export const patchSheetBodySchema = z.object({
         z.object({
           pieceIndex: sheetPieceIndexSchema,
           templateItemId: z.string().guid(),
-          values: z.array(z.string().nullable())
+          values: z.array(z.string().nullable()),
+          savedAt: z.string().optional()
         })
       )
     })
@@ -1059,7 +1060,8 @@ export function serializeSheet(
       id: r.id,
       pieceIndex: r.pieceIndex,
       templateItemId: r.templateItemId,
-      value: decimalToString(r.value)
+      value: decimalToString(r.value),
+      updatedAt: r.updatedAt.toISOString()
     })),
     employee: sheet.employee
       ? { id: sheet.employee.id, displayName: sheet.employee.displayName, employeeCode: sheet.employee.employeeCode }

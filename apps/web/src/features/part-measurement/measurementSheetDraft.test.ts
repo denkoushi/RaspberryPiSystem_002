@@ -52,7 +52,29 @@ describe('MeasurementSheetDraft', () => {
     draft.markHeldByOther();
     expect(draft.merge(sheet(1, '10'))).toBe(false);
     expect(draft.cells['0:item-1']).toBe('11');
-    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '11')], base: { results: [known(0, '11', '11')] } });
+    expect(draft.buildPatch(items)).toEqual({ results: [cell(0, '11')], base: { results: [known(0, '10', '11')] } });
+  });
+
+  it('sends the time of the saved value it knows, and keeps it while a sent value is unconfirmed', () => {
+    const at = (value: string, updatedAt: string) => {
+      const dto = sheet(1, value);
+      return { ...dto, results: dto.results.map((r) => ({ ...r, updatedAt })) };
+    };
+    const savedAt = () => draft.buildPatch(items).base.results[0]?.savedAt;
+    const draft = draftOf(at('10', 't1'));
+    type(draft, 0, '11');
+    expect(savedAt()).toBe('t1');
+    draft.merge(at('10', 't2'));
+    expect(savedAt()).toBe('t2');
+    const patch = draft.buildPatch(items);
+    draft.markUnconfirmed(patch);
+    draft.merge(at('10', 't3'));
+    expect(savedAt()).toBe('t2');
+    type(draft, 0, '12');
+    draft.merge(at('11', 't4'), patch);
+    expect(savedAt()).toBe('t4');
+    draft.resolveConflict({ cells: [{ ...cell(0, '13'), savedAt: 't5' }] }, 'mine');
+    expect(savedAt()).toBe('t5');
   });
 
   it('keeps a row typed while waiting when another terminal reduced the quantity', () => {

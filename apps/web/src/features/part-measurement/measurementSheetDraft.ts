@@ -16,13 +16,13 @@ type CellRef = { pieceIndex: number; templateItemId: string };
 export type MeasurementSheetPatch = {
   quantity?: number;
   results?: Array<CellRef & { value: string | null }>;
-  base: { quantities?: Array<number | null>; results: Array<CellRef & { values: Array<string | null> }> };
+  base: { quantities?: Array<number | null>; results: Array<CellRef & { values: Array<string | null>; savedAt?: string }> };
 };
 
 /** 別の端末が保存した値と食い違って断られたときの、サーバーの今の値 */
 export type MeasurementSheetConflict = {
   quantity?: number | null;
-  cells: Array<CellRef & { value: string | null }>;
+  cells: Array<CellRef & { value: string | null; savedAt?: string }>;
 };
 
 export function readMeasurementSheetConflict(e: unknown): MeasurementSheetConflict | null {
@@ -64,12 +64,15 @@ export class MeasurementSheetDraft {
   cells: Record<string, string> = {};
   quantityInput = '';
   private known = new Map<string, Array<string | null>>();
+  /** 保存済みの値が保存された時刻。サーバーが、別の端末が同じ値へ戻した欄を見分ける。 */
+  private savedAt = new Map<string, string | undefined>();
   private knownQuantities: Array<number | null> = [null];
 
   reset(sheet: PartMeasurementSheetDto) {
     const saved = savedValues(sheet);
     this.cells = Object.fromEntries(saved);
     this.known = new Map([...saved].map(([key, value]) => [key, [value]]));
+    this.savedAt = savedTimes(sheet);
     this.quantityInput = sheet.quantity != null ? String(sheet.quantity) : '';
     this.knownQuantities = [sheet.quantity ?? null];
   }
@@ -82,7 +85,7 @@ export class MeasurementSheetDraft {
       patch.base.quantities = [...this.knownQuantities];
       for (const [key, values] of this.known) {
         const ref = toCellRef(key);
-        if (ref.pieceIndex >= screenQuantity && values.some((v) => v !== null)) patch.base.results.push({ ...ref, values: [...values] });
+        if (ref.pieceIndex >= screenQuantity && values.some((v) => v !== null)) patch.base.results.push({ ...ref, values: [...values], savedAt: this.savedAt.get(key) });
       }
     }
     const results: NonNullable<MeasurementSheetPatch['results']> = [];
@@ -92,7 +95,7 @@ export class MeasurementSheetDraft {
         const key = resultKey(pieceIndex, templateItemId);
         if (!this.isCellChanged(key)) continue;
         results.push({ pieceIndex, templateItemId, value: normalize(this.cells[key]) });
-        patch.base.results.push({ pieceIndex, templateItemId, values: [...this.knownValues(key)] });
+        patch.base.results.push({ pieceIndex, templateItemId, values: [...this.knownValues(key)], savedAt: this.savedAt.get(key) });
       }
     }
     if (results.length > 0) patch.results = results;
@@ -109,6 +112,7 @@ export class MeasurementSheetDraft {
    */
   merge(sheet: PartMeasurementSheetDto, sent?: MeasurementSheetPatch): boolean {
     const saved = savedValues(sheet);
+    const times = savedTimes(sheet);
     for (const r of sent?.results ?? []) this.known.set(resultKey(r.pieceIndex, r.templateItemId), [r.value]);
     if (sent?.quantity !== undefined) {
       this.knownQuantities = [sent.quantity];
@@ -118,13 +122,18 @@ export class MeasurementSheetDraft {
     let changed = false;
     const cells = { ...this.cells };
     for (const key of new Set([...saved.keys(), ...this.known.keys()])) {
-      if (this.isCellChanged(key)) continue;
       const value = saved.get(key) ?? null;
-      if (!sameValue(value, this.knownValues(key)[0])) {
+      const known = this.knownValues(key);
+      const isSame = sameValue(value, known[0]);
+      // 届いたか分からない値があるときは、時刻を変えない(別の端末が元の値へ戻したのを見落とさないため)。
+      if (known.length === 1 && isSame) this.savedAt.set(key, times.get(key));
+      if (this.isCellChanged(key)) continue;
+      if (!isSame) {
         changed = true;
         cells[key] = value ?? '';
       }
       this.known.set(key, [value]);
+      this.savedAt.set(key, times.get(key));
     }
     this.cells = cells;
     const quantity = sheet.quantity ?? null;
@@ -158,13 +167,13 @@ export class MeasurementSheetDraft {
   }
 
   /**
-   * 別の端末が占有していると分かったとき、届いたか分からない欄は、最後に送った値だけを自分の値とする。
-   * 2つ並べるのは、届いたと分かるまで未保存として扱うため。
+   * 別の端末が占有していると分かったとき、届いたか分からない値は、最後に送った値だけを自分の値とする。
+   * 欄の保存済みの値は、時刻で確かめられるので残す。個数は2つ並べ、届いたと分かるまで未保存として扱う。
    */
   markHeldByOther() {
-    const lastOnly = <T>(values: T[]) => (values.length > 1 ? [values[values.length - 1], values[values.length - 1]] : values);
-    for (const [key, values] of this.known) this.known.set(key, lastOnly(values));
-    this.knownQuantities = lastOnly(this.knownQuantities);
+    for (const [key, values] of this.known) if (values.length > 1) this.known.set(key, [values[0], values[values.length - 1]]);
+    const last = this.knownQuantities[this.knownQuantities.length - 1];
+    if (this.knownQuantities.length > 1) this.knownQuantities = [last, last];
   }
 
   /** 食い違った欄を、保存済みの値にする(saved)か、画面の値で保存し直せるようにする(mine)。 */
@@ -182,6 +191,7 @@ export class MeasurementSheetDraft {
     for (const c of conflict.cells) {
       const key = resultKey(c.pieceIndex, c.templateItemId);
       this.known.set(key, [c.value]);
+      this.savedAt.set(key, c.savedAt);
       if (keep === 'saved') cells[key] = c.value ?? '';
     }
     this.cells = cells;
@@ -210,6 +220,10 @@ function savedValues(sheet: PartMeasurementSheetDto) {
     if (value !== null) saved.set(resultKey(r.pieceIndex, r.templateItemId), value);
   }
   return saved;
+}
+
+function savedTimes(sheet: PartMeasurementSheetDto) {
+  return new Map<string, string | undefined>(sheet.results.map((r) => [resultKey(r.pieceIndex, r.templateItemId), r.updatedAt]));
 }
 
 /** サーバーが断ったと分かる失敗か。分からないとき(通信断・5xx など)は、保存が届いている場合がある。 */

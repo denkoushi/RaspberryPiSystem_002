@@ -98,7 +98,7 @@ export type PatchSheetInput = {
   /** 画面が知っている保存済みの値。添えてあるときだけ、今の値と照らして他の端末の値を守る。古い画面は添えない。 */
   base?: {
     quantities?: Array<number | null>;
-    results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null> }>;
+    results: Array<{ pieceIndex: number; templateItemId: string; values: Array<string | null>; savedAt?: string }>;
   };
 };
 

@@ -20,7 +20,8 @@ export const patchInspectionDrawingEvaluationSheetBodySchema = z.object({
         z.object({
           pieceIndex: z.literal(0),
           templateItemId: z.string().guid(),
-          values: z.array(z.string().nullable())
+          values: z.array(z.string().nullable()),
+          savedAt: z.string().optional()
         })
       )
     })
