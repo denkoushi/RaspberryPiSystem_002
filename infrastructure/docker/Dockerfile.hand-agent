@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 # Run Poetry and extract the task bundle on the build host. LiteRT requires arm64 on Pi4.
-FROM --platform=$BUILDPLATFORM python:3.13-slim AS lock-export
+FROM --platform=$BUILDPLATFORM python:3.15-slim AS lock-export
 WORKDIR /export
 RUN pip install --no-cache-dir poetry==2.4.1 poetry-plugin-export==1.10.1
 COPY clients/hand-agent/pyproject.toml clients/hand-agent/poetry.lock ./
 RUN poetry export --only main --format requirements.txt --output requirements.txt
 
-FROM --platform=$BUILDPLATFORM python:3.13-slim AS models
+FROM --platform=$BUILDPLATFORM python:3.15-slim AS models
 WORKDIR /models
 ADD --chmod=0444 --checksum=sha256:e9a4aaddf90dda56a87235303cf00e4c2d3fb28725f68fd88772997dac905c18 https://storage.googleapis.com/mediapipe-assets/palm_detection_lite.tflite ./
 ADD --chmod=0444 --checksum=sha256:d7fde8ac11f8ce03f8663775bfc323f4fc9f2a38062b4f4efa142874ef5b2a48 https://storage.googleapis.com/mediapipe-assets/hand_landmark_lite.tflite ./
@@ -15,7 +15,7 @@ ADD https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmar
 RUN python -c "import zipfile; zipfile.ZipFile('/tmp/hand.task').extract('hand_detector.tflite', 'full')" \
     && echo '945f713bc23570bd4ed60f848c401dc8eaf95713183d43ba14cf12e467d27a7d  full/hand_detector.tflite' | sha256sum -c -
 
-FROM python:3.13-slim AS builder
+FROM python:3.15-slim AS builder
 WORKDIR /build
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
@@ -29,7 +29,7 @@ COPY --from=lock-export /export/requirements.txt ./
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt \
     && python -m pip uninstall --yes pip setuptools wheel
 
-FROM python:3.13-slim AS runtime
+FROM python:3.15-slim AS runtime
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
