@@ -380,6 +380,34 @@ describe('display and work records', () => {
     expect(vi.mocked(procedureBoardApi.events).mock.calls[3][2][0]).toMatchObject({ type: 'material_work', payload: { materialId: 'm1' } });
     hook.unmount();
   });
+  it('preserves a change queued while awaiting get() after a 409 on material_work', async () => {
+    vi.useFakeTimers();
+    const materialItem: BoardItem = { itemId: crypto.randomUUID(), kind: 'material', materialId: 'm1', origin: 'human', style: 'body' };
+    let resolveGet!: (value: BoardResponse) => void;
+    vi.mocked(procedureBoardApi.events)
+      .mockRejectedValueOnce({ response: { status: 409, data: { errorCode: 'PROCEDURE_BOARD_VERSION_CONFLICT' } } })
+      .mockResolvedValue({});
+    vi.mocked(procedureBoardApi.get).mockImplementationOnce(() => new Promise(resolve => { resolveGet = resolve; }));
+    const hook = mount();
+    await act(async () => vi.advanceTimersByTimeAsync(0));
+    act(() => hook.result.current.session.touch('m1'));
+    // Trigger 10s material_work -> 409 -> pauses inside get().
+    await act(async () => vi.advanceTimersByTimeAsync(10_300));
+    expect(procedureBoardApi.get).toHaveBeenCalledOnce();
+    // Queue a change for the same material (same workId) while get() is still pending.
+    act(() => hook.result.current.session.change(layout => ({
+      layout: placeItem(layout, materialItem, { page: 1, row: 0, col: 0, index: 0, mode: 'row' }),
+      event: { type: 'material_placed', payload: { itemId: materialItem.itemId, materialId: 'm1', to: { page: 1, row: 0, col: 0, index: 0 } } },
+    })));
+    await act(async () => { resolveGet({ ...initial(), version: 2 }); });
+    expect(procedureBoardApi.save).toHaveBeenCalledOnce();
+    expect(vi.mocked(procedureBoardApi.save).mock.calls[0][3]).toMatchObject({
+      type: 'material_placed',
+      payload: { itemId: materialItem.itemId, materialId: 'm1' },
+    });
+    expect(hook.result.current.board?.layout.pages[0].rows[0].cols[0].items[0].itemId).toBe(materialItem.itemId);
+    hook.unmount();
+  });
   it('recognizes errorCode for PROCEDURE_BOARD_SUGGESTION_STALE without stopping', async () => {
     const value = suggestions(); value.current!.placements = [{ id: 'p', materialId: 'm', page: 1, row: 0, col: 0, index: 0, mode: 'row' }];
     vi.mocked(procedureBoardApi.suggestions).mockResolvedValue(value);
