@@ -75,6 +75,8 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
   kinds: Record<string, Kind<M, W>>;
   fixed: Array<{ name: string; steps: Step[]; known?: string[] }>;
   open: (databaseUrl: string) => Promise<W>;
+  /** 同時に送った片方が、何も保存せずに 500番台で落ちる既知の不具合。当てはまれば rule を返す。 */
+  conflict?: (out: Out) => string | null;
 }) {
   const SEED = positive(options.env.seed, 20270102);
   const RUNS = positive(options.env.runs, 100);
@@ -148,6 +150,19 @@ export function defineOperationSequences<M, W extends World<M>>(options: {
         });
         const told = `同時(${a.told} / ${b.told})`;
         const outs = await Promise.all([a.send(), b.send()]);
+        const lost = outs.findIndex((out) => out.status >= 500 && options.conflict?.(out));
+        if (lost >= 0) {
+          // 落ちた側は何も残さず、もう片方だけが保存されていること。
+          const winner = outs[1 - lost]!;
+          this.judge(winner, told);
+          const model = structuredClone(this.model);
+          if (winner.status === [a, b][1 - lost]!.apply(model) && isDeepStrictEqual(await world.read(model), world.expected(model))) {
+            stats.refused += 1;
+            this.model = model;
+            countKnown(options.conflict!(outs[lost]!)!);
+            return true;
+          }
+        }
         outs.forEach((out) => this.judge(out, told));
         const statuses = outs.map((out) => out.status);
         for (const candidate of candidates) {

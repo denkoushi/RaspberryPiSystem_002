@@ -75,10 +75,18 @@ AREAS = {
         "load-balancing-operation-sequences.integration.test.ts", "LOAD_BALANCING_SEQUENCE_"),
     "progress-overview": ("進捗一覧", "src/routes/__tests__/"
         "progress-overview-operation-sequences.integration.test.ts", "PROGRESS_OVERVIEW_SEQUENCE_"),
+    "haizen-record": ("配膳の場所", "src/routes/__tests__/"
+        "haizen-record-operation-sequences.integration.test.ts", "HAIZEN_RECORD_SEQUENCE_"),
+    "kiosk-document": ("要領書", "src/routes/__tests__/"
+        "kiosk-document-operation-sequences.integration.test.ts", "KIOSK_DOCUMENT_SEQUENCE_"),
+    "signage": ("サイネージ・データボード", "src/routes/__tests__/"
+        "signage-operation-sequences.integration.test.ts", "SIGNAGE_SEQUENCE_"),
+    "client-portal": ("ポータル・端末管理", "src/routes/__tests__/"
+        "client-portal-operation-sequences.integration.test.ts", "CLIENT_PORTAL_SEQUENCE_"),
 }
 DEFAULT_AREA = "planning-board"
 # 包み 1 本の時間の上限(秒)を短くする機能。検査図面は 150 秒流すと、検査の列のメモリの上限で止められる。
-TIME_LIMIT_MAX = {"inspection-drawing": 60}
+TIME_LIMIT_MAX = {"inspection-drawing": 60, "kiosk-document": 20}
 SOURCE = Path("~/repo/RaspberryPiSystem_002")
 WRAPPERS = 8
 LOG_LIMIT = 200
