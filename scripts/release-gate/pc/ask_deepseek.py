@@ -37,13 +37,16 @@ def say(message: str) -> None:
 
 
 def build_request(args: argparse.Namespace) -> dict[str, object]:
-    parts = [args.question] if args.question else []
+    parts = []
     names = args.files or ([] if args.question else ["-"])
     for name in names:
         if name == "-":
             parts.append(sys.stdin.read())
         else:
             parts.append(f"===== {name} =====\n" + Path(name).read_text(encoding="utf-8"))
+    # 質問は最後に置く。同じ資料へ続けて質問すると、DeepSeek が先頭の読み込みを使い回せる。
+    if args.question:
+        parts.append(args.question)
     request: dict[str, object] = {"schemaVersion": 1, "prompt": "\n".join(parts), "thinking": args.thinking}
     if args.system:
         request["system"] = Path(args.system).read_text(encoding="utf-8")
@@ -57,7 +60,7 @@ def main(argv: list[str], ssh: Sequence[str] = SSH, timeout: float = TIMEOUT) ->
     parser.add_argument("--system", metavar="ファイル")
     parser.add_argument("--max-tokens", type=int, metavar="N", help="1〜16384")
     parser.add_argument("--thinking", action="store_true")
-    parser.add_argument("--question", help="ファイルより前に置く質問文")
+    parser.add_argument("--question", help="ファイルより後に置く質問文")
     parser.add_argument("files", nargs="*", help="本文を送るファイル。- は標準入力(質問もファイルも無い時は - なしで読む)")
     args = parser.parse_args(argv)
     try:
