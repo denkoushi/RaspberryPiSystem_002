@@ -1,6 +1,6 @@
-# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ)
+# 操作の組み合わせ点検(製番ボード・検査図面・自主検査・測定の票・工具の持出返却・計測機器・吊具・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボード・部品測定・トルクレンチ・手順づくり)
 
-PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票・工具の持出返却・計測機器の持出と点検記録・吊具の持出と集計・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボードと手動順番・部品測定・トルクレンチの操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
+PC が自分で、製番ボード・検査図面・自主検査・検査図面の測定の票・工具の持出返却・計測機器の持出と点検記録・吊具の持出と集計・配膳・棚卸・在庫・パレット配置・パレット追跡・組立・順位ボードと手動順番・部品測定・トルクレンチ・手順づくりの操作をランダムに組み合わせて流し続け、結果と不具合の台帳を残す仕組み。AI は呼ばない。
 
 ## 何を見るか
 
@@ -21,13 +21,14 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 - 順位ボード・手動順番の試験は `apps/api/src/routes/__tests__/manual-order-operation-sequences.integration.test.ts`。キオスク2台と代理操作の Mac 1台で、順位の付け替えと外し、完了と取り消し、自動順位、資源の割り当て、読み直し、2台の同時の送信を組み合わせ、返事・DB・画面が読む内容が模型と一致し、同じ資源の順位が重ならないことを確かめる。画面は模型。既知の動き(完了済みの行に順位を付けられる、割り当ての同時送信が時に 503 になる)は数えるだけで不合格にしない。備考・納期・処理の保存、CSV 取り込み、外部完了、製番ボードや研削分割からの完了、複数拠点、画面の描画は見ない。
 - 部品測定の試験は `apps/api/src/routes/__tests__/part-measurement-operation-sequences.integration.test.ts`。端末2台で、照会と開き直し、下書きと確定の一覧、入力、個数の変更、保存、引き継ぎ、確定、取消、無効化、テンプレートの選択と追加、管理の改版と削除を、保存と確定の返事が届かないことや編集ロックの期限切れと組み合わせ、返事と DB が模型と一致することを確かめる。画面は模型。既知の動き(古い画面の保存が他の端末の値や行を消す、同時の照会で下書きが2枚できる・片方がエラーになる、無効化の重なり)は数えるだけで不合格にしない。図面付きのテンプレート、研削、CSV の中身、移動票の経路、画面の描画と自動保存の時間は見ない。
 - トルクレンチの試験は `apps/api/src/routes/__tests__/torque-wrench-operation-sequences.integration.test.ts`。管理画面の端末2台で、型番・物理レンチ・適合グループの登録、利用停止と再開、状態の変更、設定履歴の追加、同時の登録を組み合わせ、返事と DB が模型と一致することを確かめる。画面は模型。既知の動き(利用停止した型番が登録の欄に残って断られる)は数えるだけで不合格にしない。組立作業中のレンチの確認と接続、トレーニング、画面にボタンの無い変更は見ない。
+- 手順づくりの試験は `apps/api/src/routes/__tests__/procedure-board-operation-sequences.integration.test.ts`。端末2台で、資料の配置と移動、文字、ページ、AI の案の採否を、通信断や返事が届かないことと組み合わせ、返事と DB が模型と一致することを確かめる。画面は模型。既知の動き(見ていただけの端末や通信が戻った端末が保存できず止まる、提案の採否の再送が断られる、横並びの左の資料を上へ動かすと断られる)は数えるだけで不合格にしない。画面の描画とドラッグの位置、一覧画面の検索、AI の実際の返事は見ない。
 - 道具は `scripts/operation_sequences/`(Python 標準ライブラリだけ)。検査は、いつもの `pnpm` の検査の列で流れる。
 
 ## 使い方
 
-1. **長期の総点検**: `run`。timer で繰り返し、16機能の `main` を順番に流し続ける。
+1. **長期の総点検**: `run`。timer で繰り返し、17機能の `main` を順番に流し続ける。
 2. **反映の前の点検**: `python3 -m scripts.operation_sequences.cli check --ref <SHA> --minutes 20`(作りかけのフォルダは `--source <フォルダ>`。未コミットの変更も込み)。台帳の全件を流し直してから、時間いっぱいランダムに流す。終了コードは合格=0、不合格=1、流せなかった=2。台帳に残っている不具合が直っていなければ不合格になる。
-3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が16機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)、`measuring-instrument`(計測機器の持出・点検記録)、`rigging`(吊具の持出・集計)、`mobile-placement`(配膳)、`stocktake`(棚卸)、`item-inventory`(在庫)、`jig-placement`(パレット配置)、`pallet-tracking`(パレット追跡)、`assembly`(組立)、`manual-order`(順位ボード・手動順番)、`part-measurement`(部品測定)、`torque-wrench`(トルクレンチ)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/`・`measuring-instrument/`・`rigging/`・`mobile-placement/`・`stocktake/`・`item-inventory/`・`jig-placement/`・`pallet-tracking/`・`assembly/`・`manual-order/`・`part-measurement/`・`torque-wrench/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
+3. **指定した機能だけの総点検**: 上のどれにも `--area` を付ける(省略時は、`run` が順番に1機能、`check` が製番ボード、`status` が17機能)。`planning-board`(製番ボード)、`inspection-drawing`(検査図面)、`self-inspection`(自主検査)、`measurement-sheet`(検査図面の測定の票)、`tool-loan`(工具の持出・返却)、`measuring-instrument`(計測機器の持出・点検記録)、`rigging`(吊具の持出・集計)、`mobile-placement`(配膳)、`stocktake`(棚卸)、`item-inventory`(在庫)、`jig-placement`(パレット配置)、`pallet-tracking`(パレット追跡)、`assembly`(組立)、`manual-order`(順位ボード・手動順番)、`part-measurement`(部品測定)、`torque-wrench`(トルクレンチ)、`procedure-board`(手順づくり)。製番ボード以外の台帳と記録は、状態の置き場の下の `inspection-drawing/`・`self-inspection/`・`measurement-sheet/`・`tool-loan/`・`measuring-instrument/`・`rigging/`・`mobile-placement/`・`stocktake/`・`item-inventory/`・`jig-placement/`・`pallet-tracking/`・`assembly/`・`manual-order/`・`part-measurement/`・`torque-wrench/`・`procedure-board/` に分かれる。足す時は `cli.py` の `AREAS` に名前・試験・環境変数の接頭辞を足し、同じ形の環境変数と `OPSEQ_RESULT` の行に対応した試験を書く。
 
 `check` は長期の台帳と記録を読むだけで、自分の分は `check/` の中に残す。`run` の回が流れている間は、終わるまで待つ。時間は目安で、1かたまりの準備の分だけ超えることがある。
 
@@ -80,11 +81,11 @@ PC が自分で、製番ボード・検査図面・自主検査・検査図面�
 
 ## 手順を手で流し直す
 
-試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`、工具の持出返却は `TOOL_LOAN_SEQUENCE_`、計測機器は `MEASURING_INSTRUMENT_SEQUENCE_`、吊具は `RIGGING_SEQUENCE_`、配膳は `MOBILE_PLACEMENT_SEQUENCE_`、棚卸は `STOCKTAKE_SEQUENCE_`、在庫は `ITEM_INVENTORY_SEQUENCE_`、パレット配置は `JIG_PLACEMENT_SEQUENCE_`、パレット追跡は `PALLET_TRACKING_SEQUENCE_`、組立は `ASSEMBLY_SEQUENCE_`、順位ボードは `MANUAL_ORDER_SEQUENCE_`、部品測定は `PART_MEASUREMENT_SEQUENCE_`、トルクレンチは `TORQUE_WRENCH_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
+試験は環境変数 `PLANNING_BOARD_SEQUENCE_SEED`(検査図面は接頭辞が `INSPECTION_DRAWING_SEQUENCE_`、自主検査は `SELF_INSPECTION_SEQUENCE_`、測定の票は `MEASUREMENT_SHEET_SEQUENCE_`、工具の持出返却は `TOOL_LOAN_SEQUENCE_`、計測機器は `MEASURING_INSTRUMENT_SEQUENCE_`、吊具は `RIGGING_SEQUENCE_`、配膳は `MOBILE_PLACEMENT_SEQUENCE_`、棚卸は `STOCKTAKE_SEQUENCE_`、在庫は `ITEM_INVENTORY_SEQUENCE_`、パレット配置は `JIG_PLACEMENT_SEQUENCE_`、パレット追跡は `PALLET_TRACKING_SEQUENCE_`、組立は `ASSEMBLY_SEQUENCE_`、順位ボードは `MANUAL_ORDER_SEQUENCE_`、部品測定は `PART_MEASUREMENT_SEQUENCE_`、トルクレンチは `TORQUE_WRENCH_SEQUENCE_`、手順づくりは `PROCEDURE_BOARD_SEQUENCE_`)・`RUNS`・`TIME_LIMIT_MS`・`REPLAY` を読む。この PC の検査の列は環境変数を送らないので、道具は未追跡の `zz-opseq-*.integration.test.ts` の中で設定してから試験を読み込み、流した後に消す。
 
 ## 動かし方・止め方
 
-- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(16機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
+- 様子を見る: 道具を置いたフォルダで `python3 -m scripts.operation_sequences.cli status`(17機能を1行ずつ。`--area` を付けると、その機能の1行と未解決の手順)
 - 1回だけ流す: `python3 -m scripts.operation_sequences.cli run`
 - 続けて動かす: `scripts/operation_sequences` の写しを `~/tools/operation-sequences/scripts/` に置き、`systemd/` の2つを `~/.config/systemd/user/` へ写して `systemctl --user daemon-reload` と `systemctl --user enable --now operation-sequences.timer`
 - 止める: `systemctl --user disable --now operation-sequences.timer`(流している回も止めるなら `systemctl --user stop operation-sequences.service`)
