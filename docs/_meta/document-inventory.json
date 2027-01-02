@@ -17,7 +17,7 @@
   "summary": {
     "documentCount": 887,
     "totalLines": 205672,
-    "totalBytes": 18115804,
+    "totalBytes": 18115825,
     "withFrontmatter": 383,
     "withStatus": 180,
     "sourceOfTruthDeclared": 118,
@@ -44673,7 +44673,7 @@
     {
       "path": "docs/runbooks/pc-release.md",
       "lineCount": 126,
-      "byteSize": 9394,
+      "byteSize": 9415,
       "hasFrontmatter": true,
       "title": "自宅の PC から業務用 Pi5 へ反映する",
       "status": "active",

@@ -27,6 +27,7 @@ gate, call, release = load('verify_gate'), load('release_call'), load('release')
 SHA = 'a' * 40
 REQUEST = json.dumps({'schemaVersion': 1, 'sha': SHA}).encode()
 RUN = '20270102-000000-abcdef'
+RUNNING = 'b' * 40
 
 
 def quiet(function, *args, **kwargs):
@@ -168,7 +169,7 @@ class ReleaseClientTest(Base):
         def write(state):
             status.write_text(json.dumps({
                 'ok': True, 'readAt': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                'status': {'imageSha': SHA, 'deploying': False, 'health': 'ok',
+                'status': {'imageSha': RUNNING, 'deploying': False, 'health': 'ok',
                            'lastRetainedRun': {'runId': run_id, 'state': state}}}))
 
         def held():
@@ -194,7 +195,7 @@ class ReleaseClientTest(Base):
             results = [mock.Mock(returncode=rc, stdout=out) for rc, out in [(0, b''), *replies]]
             with mock.patch.object(release.subprocess, 'run', side_effect=results) as run:
                 self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], code)
-            self.assertEqual(run.call_args_list[0].args[0], [*release.GATE, '--ref', SHA, '--base', SHA])
+            self.assertEqual(run.call_args_list[0].args[0], [*release.GATE, '--ref', SHA, '--base', RUNNING])
             self.assertEqual(run.call_args_list[0].kwargs, {'cwd': release.ROOT})
             self.assertEqual(held(), still_held)
         # gate が合格でなければ、検証場にも Pi5 にも進まず、印は外す。
@@ -207,7 +208,8 @@ class ReleaseClientTest(Base):
         # 今の本番の版が分からなければ、gate も流さない。
         fresh = json.loads(status.read_text())
         for broken in ({**fresh, 'ok': False}, {**fresh, 'readAt': '2027-01-01T00:00:00Z'}, {**fresh, 'readAt': '2999-01-01T00:00:00Z'},
-                       {**fresh, 'status': {**fresh['status'], 'imageSha': 'main'}}):
+                       {**fresh, 'status': {**fresh['status'], 'imageSha': 'main'}},
+                       {**fresh, 'status': {**fresh['status'], 'deploying': True}}):
             status.write_text(json.dumps(broken))
             with mock.patch.object(release.subprocess, 'run') as run:
                 self.assertEqual(quiet(release.main, ['run', SHA], status=status, hold=hold)[0], 2)

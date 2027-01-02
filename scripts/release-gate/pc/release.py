@@ -15,19 +15,18 @@ import subprocess
 import sys
 import time
 from collections.abc import Sequence
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 # ファイルの場所を指定して読み込む試験でも、隣の部品を import できるようにする。
 sys.path.append(str(Path(__file__).resolve().parent))
 
 import merge_hold
-from merge_pr import CLOCK_SLACK, STATUS_PATH
+from merge_pr import CLOCK_SLACK, ROOT, STATUS_PATH
 
 SSH = ("/usr/bin/ssh", "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10",
        "-o", "ServerAliveInterval=30")
 ALIASES = {"verify": "pi5-verify", "start": "pi5-release"}
-ROOT = Path(__file__).resolve().parents[3]
 GATE = (sys.executable, "-m", "scripts.operation_sequences.cli", "gate", "--minutes", "8")
 # 始まっていないと分かる理由。ほかの返事(届かない、内部の失敗など)では印を残す。
 NOT_STARTED = frozenset((
@@ -43,13 +42,20 @@ def sha_argument(value: str) -> str:
     return value
 
 
+def fresh_status(path: Path) -> dict[str, object]:
+    """The Pi5 status from a successful read within 5 minutes; raises if there is none."""
+    document = json.loads(path.read_text())
+    age = datetime.now(timezone.utc) - merge_hold.parse_time(document["readAt"])
+    if document["ok"] is not True or not -CLOCK_SLACK <= age < timedelta(seconds=300):
+        raise ValueError("status is stale or unread")
+    return document["status"]
+
+
 def current_image(path: Path) -> str | None:
-    """The image SHA production runs now, from a status read within 5 minutes, else None."""
+    """The image SHA production runs now, else None. Unknown while a deploy is running."""
     try:
-        document = json.loads(path.read_text())
-        age = (datetime.now(timezone.utc) - merge_hold.parse_time(document["readAt"])).total_seconds()
-        image = document["status"]["imageSha"]
-        return sha_argument(image) if document["ok"] is True and -CLOCK_SLACK.total_seconds() <= age < 300 else None
+        status = fresh_status(path)
+        return sha_argument(status["imageSha"]) if status["deploying"] is False else None
     except (OSError, ValueError, KeyError, TypeError, argparse.ArgumentTypeError):
         return None
 
@@ -58,7 +64,7 @@ def gate(status: Path, sha: str) -> int:
     """0 only if sha has no failure that the running version lacks. There is no way to skip this."""
     base = current_image(status)
     if base is None:
-        print(f"stopped before deploying: running version unknown or stale ({status})", file=sys.stderr)
+        print(f"stopped before deploying: running version unknown, stale or being deployed ({status})", file=sys.stderr)
         return 2
     code = subprocess.run([*GATE, "--ref", sha, "--base", base], cwd=ROOT).returncode
     if code == 0:
@@ -71,12 +77,9 @@ def gate(status: Path, sha: str) -> int:
 def finished(path: Path, run_id: str) -> tuple[str, object] | None:
     """("succeeded"|"failed", running image SHA) once the started run is over, else None."""
     try:
-        document = json.loads(path.read_text())
-        read_at = merge_hold.parse_time(document["readAt"])
-        status = document["status"]
+        status = fresh_status(path)
         last = status["lastRetainedRun"]
-        if (document["ok"] is not True or (datetime.now(timezone.utc) - read_at).total_seconds() >= 300
-                or last["runId"] != run_id or status["deploying"] is not False):
+        if last["runId"] != run_id or status["deploying"] is not False:
             return None
         if last["state"] == "failed":
             return "failed", status["imageSha"]
