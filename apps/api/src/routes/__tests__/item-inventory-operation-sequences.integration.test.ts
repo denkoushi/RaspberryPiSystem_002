@@ -727,6 +727,7 @@ async function arrange() {
     comps: [], tags: new Map(), txns: [], keys: new Map()
   };
   const first = world.drawers.find((d) => d.no === 1)!.id;
+  const initialCreatedAt = Date.now() - 2_000;
   for (const [i, stock] of [5, 3].entries()) {
     const item = await db.inventoryItem.create({ data: { itemCode: `${PREFIX}-${n}-${i}`, name: `${PREFIX}-item-${i}` } });
     made.items.push(item.id);
@@ -734,7 +735,9 @@ async function arrange() {
     const comp = await db.inventoryCompartment.create({ data: { drawerId: first, inventoryItemId: item.id, stockQuantity: stock, reorderPoint: 2 } });
     const tag = await db.inventoryNfcTag.create({ data: { uid: uids[i]!, kind: 'ITEM', compartmentId: comp.id } });
     const row = await db.inventoryTransaction.create({ data: {
-      action: 'REGISTER', inventoryItemId: item.id, compartmentId: comp.id, delta: stock, beforeQuantity: 0, afterQuantity: stock, clientId: devices[ADMIN]!.id
+      action: 'REGISTER', inventoryItemId: item.id, compartmentId: comp.id, delta: stock, beforeQuantity: 0, afterQuantity: stock, clientId: devices[ADMIN]!.id,
+      // 初期登録2件が同じミリ秒に並ぶと DB の (createdAt, id) 順が world.txns とずれるため、1秒ずつ過去へずらす。
+      createdAt: new Date(initialCreatedAt + i * 1_000)
     } });
     world.comps.push({ id: comp.id, item: i, drawer: first, stock, point: 2, ordered: false, last: null });
     world.tags.set(uids[i]!, { id: tag.id, kind: 'ITEM', quantity: null, comp: comp.id });
