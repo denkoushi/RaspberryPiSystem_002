@@ -33,3 +33,9 @@ test('合格と不合格', () => {
     { timedOut: '読み込み中のまま' },
   ]) assert.equal(judge({ ...ok, ...bad }).length, 1, JSON.stringify(bad));
 });
+
+test('開くと別の画面へ移る画面は、移って合格', () => {
+  const start = { ...ok, expected: '/s/start', movesTo: '/s/sessions/' };
+  assert.deepEqual(judge({ ...start, actual: '/s/sessions/1' }), []);
+  for (const actual of ['/s/start', '/login', '/s/sessions/', '/s/sessions/1/inspector']) assert.equal(judge({ ...start, actual }).length, 1, actual);
+});

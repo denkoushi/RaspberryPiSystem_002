@@ -8,13 +8,16 @@ import { closeAll, closeOpen, finish, openAdmin, openDevice, OUT, sql, step } fr
 
 const TIMEOUT_MS = 30_000;
 const QUIET_MS = 1_000;
-const LOADING = /画面を準備しています|読み込み中|読込中/;
+const LOADING = /画面を準備しています|読み込み中|読込中|読み込んでいます/;
 const only = process.argv.slice(2);
 const results = [];
 const noData = [];
+const screens = SCREENS.filter((s) => !only.length || only.some((o) => s.path.includes(o)));
+const save = () => fs.writeFileSync(`${OUT}/screens.json`, JSON.stringify({ results, noData }, null, 2));
 
 await step('画面一覧(App.tsx)と行き先の表を突き合わせる', async () => {
   const { missing, stale } = compareScreens(readRoutes(DEFAULT_APP));
+  if (!screens.length) throw new Error(`指定に合う画面が無い: ${only.join(' ')}`);
   if (stale.length) console.log(`     表にあるが画面一覧に無い(開く前に表を直す): ${stale.join(' ')}`);
   if (missing.length) throw new Error(`台本に行き先が無い画面: ${missing.join(' ')}`);
 });
@@ -27,20 +30,22 @@ async function idsFor(dev, { sql: query, api, pick }) {
 }
 
 /** 1画面を開いて、通信が落ち着くまで待ち、画面の様子と回数を返す */
-async function visit(dev, url, state) {
+async function visit(dev, url, state, movesTo) {
   const p = dev.page;
-  const pending = new Set();
+  const pending = new Set(); // 開き終わりを待つ通信
+  const answered = new Set(); // 一度返った通信。同じ物の取り直し(定期の更新)は待たない
+  const key = (r) => `${r.method()} ${r.url()}`;
   const problems = [];
   let total = 0;
   let api = 0;
   let last = Date.now();
   const local = (u) => new URL(u).origin === dev.terminal.origin;
   const short = (u) => new URL(u).pathname;
-  const done = (r) => { if (pending.delete(r)) last = Date.now(); };
+  const done = (r) => { answered.add(key(r)); if (pending.delete(r)) last = Date.now(); };
   const listeners = {
     request: (r) => {
       if (!local(r.url()) || ['eventsource', 'websocket'].includes(r.resourceType())) return;
-      pending.add(r);
+      if (!answered.has(key(r))) pending.add(r);
       total += 1;
       if (['fetch', 'xhr'].includes(r.resourceType())) api += 1;
     },
@@ -59,7 +64,7 @@ async function visit(dev, url, state) {
     if (state) {
       await p.evaluate(([next, usr]) => { history.pushState({ usr, key: 'all-screens', idx: 1 }, '', next); dispatchEvent(new PopStateEvent('popstate', { state: history.state })); }, [url, state]);
     } else await dev.goto(url);
-    const loading = () => p.getByText(LOADING).first().isVisible().catch(() => false);
+    const loading = () => p.getByText(LOADING).filter({ visible: true }).count().then((n) => n > 0, () => false);
     let timedOut;
     while (pending.size || Date.now() - last < QUIET_MS || (await loading())) {
       if (Date.now() - t0 > TIMEOUT_MS) {
@@ -80,7 +85,7 @@ async function visit(dev, url, state) {
         alerts: [...document.querySelectorAll('[role=alert]')].filter(visible).map((e) => e.innerText.trim()).filter(Boolean),
       };
     });
-    const reasons = judge({ ...seen, expected: new URL(url, dev.terminal.origin).pathname, actual: new URL(p.url()).pathname, problems: [...new Set(problems)], timedOut });
+    const reasons = judge({ ...seen, movesTo, expected: new URL(url, dev.terminal.origin).pathname, actual: new URL(p.url()).pathname, problems: [...new Set(problems)], timedOut });
     return { seconds, requests: total, apiRequests: api, reasons };
   } finally {
     for (const [name, fn] of Object.entries(listeners)) p.off(name, fn);
@@ -90,7 +95,7 @@ async function visit(dev, url, state) {
 let dev;
 let loggedIn = false;
 try {
-  for (const screen of SCREENS.filter((s) => !only.length || only.some((o) => s.path.includes(o)))) {
+  for (const screen of screens) {
     let url;
     let row;
     // 行き先を決める(端末を替えて、要れば実在の ID を取る)。ここで落ちたら不合格
@@ -113,15 +118,16 @@ try {
     // データが無い画面は、合格にも不合格にも数えない
     if (!broken && !url) {
       noData.push(screen.path);
+      save();
       console.log(`     開けなかった(データなし): ${screen.path}`);
       continue;
     }
     await step(screen.path, async () => {
-      const record = (more) => results.push({ screen: screen.path, terminal: screen.dev, url, ...more });
+      const record = (more) => { results.push({ screen: screen.path, terminal: screen.dev, url, ...more }); save(); };
       let result;
       try {
         if (broken) throw broken;
-        result = await visit(dev, url, screen.ids?.use === 'state' ? row : undefined);
+        result = await visit(dev, url, screen.ids?.use === 'state' ? row : undefined, screen.movesTo);
       } catch (e) {
         record({ opened: false, reasons: [String(e?.message ?? e).split('\n')[0]] });
         throw e;
@@ -132,7 +138,7 @@ try {
     });
   }
 } finally {
-  fs.writeFileSync(`${OUT}/screens.json`, JSON.stringify({ results, noData }, null, 2));
+  save();
   await closeAll();
 }
 const failed = results.filter((r) => r.reasons.length);

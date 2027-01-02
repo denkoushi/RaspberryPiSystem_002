@@ -14,7 +14,9 @@ const REPORT = { sql: `select id as "reportId" from "SelfInspectionPaperReport" 
 const DRAWING = { sql: `select id as "templateId" from "PartMeasurementTemplate" where "isActive" and "visualTemplateId" is not null order by "updatedAt" desc, id limit 1` };
 const DRAFT = (join = '') => ({ sql: `select s.id as "sheetId" from "PartMeasurementSheet" s ${join} where s.status = 'DRAFT' and s."invalidatedAt" is null and s."cancelledAt" is null order by s."updatedAt" desc, s.id limit 1` });
 // 開始の画面は、進行中の検査と同じ値を query で渡す(サーバーはその検査を開き直す)。値が欠けると画面は「開始情報が不足」になるので、揃う行だけ使う
-const START = { use: 'query', sql: `select "templateId", "productNo", lower("processGroup"::text) as "processGroup", "resourceCd", "scheduleRowId", fseiban, fhincd, fhinmei, "machineName" ${LIVE_SESSION} and "completedAt" is null and "scheduleRowId" <> '' and fseiban <> '' order by "updatedAt" desc, id limit 1` };
+// 開き直せるのは、テンプレートが今も有効で、日程の資源と検査の資源が同じ検査だけ
+const REOPENABLE = `exists(select 1 from "PartMeasurementTemplate" t where t.id = "SelfInspectionSession"."templateId" and t."isActive" and t."templateScope" = 'THREE_KEY' and t."visualTemplateId" is not null) and coalesce("scheduleResourceCd", "resourceCd") = "resourceCd"`;
+const START = { use: 'query', sql: `select "templateId", "productNo", lower("processGroup"::text) as "processGroup", "resourceCd", "scheduleRowId", fseiban, fhincd, fhinmei, "machineName" ${LIVE_SESSION} and "completedAt" is null and "scheduleRowId" <> '' and fseiban <> '' and fhinmei <> '' and ${REOPENABLE} order by "updatedAt" desc, id limit 1` };
 // テンプレートの選択・新規は、前の画面から受け取る値(history の state)が要る
 const TEMPLATE_CONTEXT = { use: 'state', sql: `select "productNo", coalesce(fseiban, '-') as fseiban, fhincd, fhinmei, "resourceCd", lower("processGroup"::text) as "processGroup" ${LIVE_SESSION} order by "updatedAt" desc, id limit 1` };
 
@@ -33,7 +35,7 @@ export const SCREENS = [
   ...at('aiwa', [
     TABLET,
     `${TABLET}/self-inspection`,
-    { path: `${TABLET}/self-inspection/start`, ids: START },
+    { path: `${TABLET}/self-inspection/start`, ids: START, movesTo: `${TABLET}/self-inspection/sessions/` },
     { path: `${TABLET}/self-inspection/sessions/:sessionId`, ids: SESSION },
     `${TABLET}/self-inspection/record-approvals`,
     `${TABLET}/self-inspection/reduction`,
@@ -58,7 +60,7 @@ export const SCREENS = [
     SELF,
     { path: `${SELF}/work-instructions/edit`, ids: { use: 'query', sql: `select "partNumber", "shootingTarget" from "WorkInstructionRow" where "partNumber" <> '' and "shootingTarget" <> '' order by "updatedAt" desc limit 1` } },
     `${SELF}/record-approvals`, `${SELF}/reduction`,
-    { path: `${SELF}/start`, ids: START },
+    { path: `${SELF}/start`, ids: START, movesTo: `${SELF}/sessions/` },
     { path: `${SELF}/sessions/:sessionId`, ids: SESSION },
     { path: `${SELF}/sessions/:sessionId/inspector`, ids: SESSION },
     { path: `${PM}/edit/:sheetId`, ids: DRAFT() },
@@ -98,10 +100,13 @@ export function screenUrl(path, row = {}, use) {
 const ERROR_TEXT = /.{0,30}(画面を表示できませんでした|に失敗|失敗しました|エラーが発生|取得できません|読み込めません|表示できません|通信できません|開始情報が不足|指定されていません|権限がありません).{0,30}/;
 
 /** 開いた画面の様子から、不合格の理由を並べる(空なら合格) */
-export function judge({ expected, actual, text, mainBlank, media, alerts, problems, timedOut }) {
+export function judge({ expected, movesTo, actual, text, mainBlank, media, alerts, problems, timedOut }) {
   const reasons = [...problems];
   if (timedOut) reasons.push(`開き終わらない(${timedOut})`);
-  if (decodeURI(actual) !== decodeURI(expected)) reasons.push(`別の画面へ移った: ${actual}`);
+  // movesTo のある画面は、その下の1件(ID)へ移って合格。移らなければ不合格
+  if (movesTo) {
+    if (!actual.startsWith(movesTo) || !/^[^/]+$/.test(actual.slice(movesTo.length))) reasons.push(`移るはずの画面へ移らない: ${actual}`);
+  } else if (decodeURI(actual) !== decodeURI(expected)) reasons.push(`別の画面へ移った: ${actual}`);
   if ((!text.trim() && !media) || mainBlank) reasons.push('白い画面');
   for (const a of alerts) reasons.push(`エラー表示: ${a.replace(/\s+/g, ' ').slice(0, 120)}`);
   const hit = text.replace(/\s+/g, ' ').match(ERROR_TEXT);
