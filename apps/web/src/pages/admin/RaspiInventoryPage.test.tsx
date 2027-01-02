@@ -281,6 +281,7 @@ describe('RaspiInventoryPage response shapes', () => {
       expect(correctionButton).toHaveClass('bg-sky-600');
       fireEvent.click(correctionButton);
       await vi.waitFor(() => expect(correction).toHaveBeenCalledWith({ compartmentId: 'compartment-1', desiredQuantity: 0, expectedBeforeQuantity: 4 }));
+      await vi.waitFor(() => expect(input).toHaveValue(null));
     } finally {
       confirm.mockRestore();
     }
@@ -296,10 +297,12 @@ describe('RaspiInventoryPage response shapes', () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     try {
       const view = render(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
-      fireEvent.change(screen.getByLabelText('修正後在庫'), { target: { value: '2' } });
+      const input = screen.getByLabelText('修正後在庫');
+      fireEvent.change(input, { target: { value: '2' } });
       fireEvent.click(screen.getByRole('button', { name: '修正' }));
       await vi.waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('在庫が変わりました。もう一度数えてください'));
       expect(correction).toHaveBeenNthCalledWith(1, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 4 });
+      expect(input).toHaveValue(2);
 
       const refreshedItem: InventoryItem = {
         ...registeredItem,
@@ -309,6 +312,7 @@ describe('RaspiInventoryPage response shapes', () => {
       view.rerender(<MemoryRouter initialEntries={['/admin/tools/raspi-inventory']}><RaspiInventoryPage /></MemoryRouter>);
       fireEvent.click(screen.getByRole('button', { name: '修正' }));
       await vi.waitFor(() => expect(correction).toHaveBeenNthCalledWith(2, { compartmentId: 'compartment-1', desiredQuantity: 2, expectedBeforeQuantity: 1 }));
+      await vi.waitFor(() => expect(input).toHaveValue(null));
     } finally {
       confirm.mockRestore();
     }

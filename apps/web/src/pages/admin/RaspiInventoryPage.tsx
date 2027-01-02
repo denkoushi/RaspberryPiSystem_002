@@ -13,6 +13,7 @@ import {
   useInventoryLocations,
   useInventoryMutations,
 } from '../../api/hooks';
+import { isConflictError } from '../../api/isConflictError';
 import { ProtectedImage } from '../../components/common/ProtectedImage';
 import { InventoryPhotoDialog } from '../../components/kiosk/InventoryPhotoDialog';
 import { getNfcEventKey } from '../../features/nfc/nfcEventKey';
@@ -335,9 +336,15 @@ export function RaspiInventoryPage({ accessPassword }: { accessPassword?: string
     try {
       await mutations.correction.mutateAsync({ compartmentId, desiredQuantity: desired, expectedBeforeQuantity });
       clearCorrectionBaseline(compartmentId);
+      setCorrections((current) => {
+        if (!(compartmentId in current)) return current;
+        const next = { ...current };
+        delete next[compartmentId];
+        return next;
+      });
     } catch (error) {
       setActionError(errorText(error));
-      if ((error as { response?: { status?: number } } | null)?.response?.status === 409) {
+      if (isConflictError(error)) {
         clearCorrectionBaseline(compartmentId);
       }
     }

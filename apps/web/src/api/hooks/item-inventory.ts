@@ -61,6 +61,7 @@ import {
   type InventoryItem,
   type InventoryOptionField,
 } from '../client';
+import { isConflictError } from '../isConflictError';
 import { inventoryKeys, itemInventoryQueryKeys } from '../queryKeys/itemInventory';
 
 import type { InventoryToolScope } from '@raspi-system/shared-types';
@@ -262,7 +263,7 @@ export function useInventoryMutations(accessPassword?: string, setup = false) {
       mutationFn: (input: Parameters<typeof correctInventoryStock>[0]) => send(() => correctInventoryStock(input, accessPassword, plant)),
       onSuccess: updateStock,
       onError: (error) => {
-        if ((error as { response?: { status?: number } } | null)?.response?.status === 409) {
+        if (isConflictError(error)) {
           void queryClient.invalidateQueries({ queryKey: inventoryKeys.itemsAll });
         }
       },
