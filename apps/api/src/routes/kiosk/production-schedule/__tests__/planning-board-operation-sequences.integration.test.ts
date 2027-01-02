@@ -682,6 +682,16 @@ describe.skipIf(!url || (!ciWorkerDatabaseUrl() && !/test/i.test(new URL(url).pa
     } finally { await t.dispose(); }
   }, 120000);
 
+  it.skipIf(REPLAY)('決まった手順: 応答を失った固定の間の並べ替え(OPS-4)', async () => {
+    const steps = [new Command('応答を失う'), new Command('固定', [0]), new Command('応答を失う'), new Command('並べ替え', [96, 47, 98]), new Command('固定', [56])];
+    const { known, judged } = await play(async t => {
+      for (const step of steps) await step.run({}, t);
+      expect(t.accepted.size).toBe(3);
+    });
+    expect(known, '決まった手順では既知を許さない').toBeUndefined();
+    expect(judged).toEqual([]);
+  }, 120000);
+
   it.skipIf(REPLAY)('自動で作る操作の並び', async () => {
     Object.assign(stats, { runs: 0, saves: 0, legacyBulk: 0, refusedEnqueues: 0, refusedUndos: 0, reapplied: 0, commands: {} });
     stale.clear();
